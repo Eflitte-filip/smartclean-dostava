@@ -1,0 +1,120 @@
+/* SmartClean Dostava — voznikova aplikacija. Videz je portal (portal.css, razred .v5); tu je ogrodje:
+   zemljevid (na telefonu zgoraj in pripet, na računalniku desno), postaje dneva, oznake na zemljevidu. */
+.dsa [hidden]{display:none!important;}
+html.dsa,html.dsa body{background:var(--bg);}
+.dsa body{min-height:100dvh;-webkit-tap-highlight-color:transparent;overscroll-behavior-y:none;}
+
+/* ── prijava (kot portal, brez slike) ── */
+.dsa .auth-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);padding:clamp(28px,10vh,96px) 20px 40px;}
+.dsa .auth-slot{max-width:420px;margin:0 auto;}
+.dsa .auth-box h1{font-family:var(--sans);font-size:clamp(1.9rem,6vw,2.4rem);font-weight:500;letter-spacing:-.03em;line-height:1.1;color:var(--ink);margin:0 0 28px;}
+
+/* ── zgornja vrstica ── */
+.dsa .topbar{padding-top:env(safe-area-inset-top);}
+.dsa .topbar-in{max-width:1180px;margin:0 auto;justify-content:space-between;padding-left:calc(16px + env(safe-area-inset-left));padding-right:calc(16px + env(safe-area-inset-right));}
+.dsa-jaz{appearance:none;-webkit-appearance:none;display:flex;align-items:center;gap:10px;max-width:60%;height:44px;margin:0;padding:0 14px 0 5px;border:1px solid var(--line);border-radius:var(--r-full);
+  background:var(--surface);color:var(--ink);font:inherit;font-size:var(--fs-14);font-weight:600;cursor:pointer;touch-action:manipulation;}
+.dsa-jaz-av{flex:0 0 auto;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--green-m);font-size:var(--fs-14);font-weight:600;letter-spacing:.02em;}
+.dsa-jaz-ime{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dsa-meni{min-width:220px;}
+.dsa .dsa-meni button{min-height:44px;font-size:var(--fs-15);justify-content:space-between;gap:12px;}
+.dsa-meni button svg{width:18px;height:18px;flex:0 0 auto;}
+.dsa-meni-h{padding:8px 12px 4px;font-size:var(--fs-12);font-weight:500;color:var(--mid);}
+.dsa-meni-crta{height:1px;margin:4px 6px;background:var(--line);}
+.dsa-meni-ver{padding:8px 12px 4px;font-size:var(--fs-11);color:var(--mid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+
+/* ── dan ── */
+.dsa-app{min-height:100dvh;background:var(--bg);}
+.dsa-main{max-width:1180px;margin:0 auto;padding:16px calc(16px + env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));}
+.dsa-glava{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:2px 0 14px;}
+.dsa-dan{min-width:0;}
+.dsa-dan-ime{margin:0;font-size:var(--fs-22);font-weight:600;letter-spacing:-.02em;line-height:1.2;color:var(--ink);}
+.dsa-dan-pod{min-height:1.4em;margin:4px 0 0;font-size:var(--fs-14);color:var(--mid);font-variant-numeric:tabular-nums;}
+.dsa-dan-pod.dsa-napaka{color:var(--st-bad-ink);}
+.dsa-dan-nav{display:flex;align-items:center;gap:8px;flex:0 0 auto;padding-top:2px;}
+.dsa .dsa-dan-nav .pris-nav{width:var(--ctrl-h);height:var(--ctrl-h);}
+.dsa .dsa-dan-nav .pris-nav svg{width:18px;height:18px;}
+.dsa .dsa-dan-nav .dat-danes{height:var(--ctrl-h);}
+
+/* ── zemljevid ── */
+.dsa-vsebina{display:flex;flex-direction:column;gap:14px;}
+.dsa-karta{position:sticky;top:calc(64px + env(safe-area-inset-top) + 8px);z-index:5;height:clamp(240px,42dvh,460px);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;
+  background:var(--surface);box-shadow:0 0 0 8px var(--bg);}
+.dsa-karta-in{position:absolute;inset:0;}
+.dsa-karta.dsa-karta-ni{display:none;}
+.dsa-karta-gumbi{position:absolute;top:10px;right:10px;z-index:2;display:flex;flex-direction:column;gap:8px;}
+.dsa-kg{appearance:none;-webkit-appearance:none;width:44px;height:44px;margin:0;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:50%;
+  background:var(--surface);color:var(--ink);box-shadow:var(--shadow-sm);cursor:pointer;touch-action:manipulation;transition:color .18s ease,background-color .18s ease;}
+.dsa-kg svg{width:20px;height:20px;}
+.dsa-kg[aria-pressed="true"]{color:var(--wm-blue);}
+.dsa-kg.napaka{color:var(--mid);}
+@media(hover:hover){ .dsa-kg:hover{background:var(--green-m);} }
+.dsa .maplibregl-map{font-family:var(--sans);}
+.dsa .maplibregl-ctrl-attrib{font-size:10px;}
+:root[data-theme="dark"] .dsa .maplibregl-ctrl-attrib,:root[data-theme="dark"] .dsa .maplibregl-ctrl-attrib.maplibregl-compact{background:rgba(17,17,18,.82);color:rgba(255,255,255,.6);}
+:root[data-theme="dark"] .dsa .maplibregl-ctrl-attrib a{color:rgba(255,255,255,.75);}
+:root[data-theme="dark"] .dsa .maplibregl-ctrl-attrib-button{filter:invert(1);background-color:transparent;}
+
+/* oznake postaj: številka v vrstnem redu (naslednja polna, dostavljena zelena s kljukico); izbrana večja */
+.dsa-pin{appearance:none;-webkit-appearance:none;width:30px;height:30px;margin:0;padding:0;display:flex;align-items:center;justify-content:center;border:2px solid var(--ink);border-radius:50%;
+  background:var(--surface);color:var(--ink);font:700 13px/1 var(--sans);font-variant-numeric:tabular-nums;box-shadow:0 1px 4px rgba(0,0,0,.28);cursor:pointer;touch-action:manipulation;
+  transition:width .18s ease,height .18s ease,background-color .18s ease,color .18s ease;}
+.dsa-pin.nasl{background:var(--ink);color:var(--bg);}
+.dsa-pin.opr{border-color:var(--st-ok);background:var(--st-ok);color:#fff;opacity:.85;}
+.dsa-pin.izbr{width:38px;height:38px;font-size:15px;box-shadow:0 0 0 4px color-mix(in srgb,var(--ink) 18%,transparent),0 2px 8px rgba(0,0,0,.3);}
+/* položaj telefona */
+.dsa-jaz-tocka{width:20px;height:20px;border-radius:50%;background:var(--wm-blue);border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.4);pointer-events:none;}
+.dsa-jaz-tocka i{display:none;}
+
+/* ── postaje ── */
+.dsa-postaje{display:flex;flex-direction:column;gap:8px;min-width:0;}
+.dsa-postaje .sc-load{margin:6px 0;}
+.dsa-stop{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);transition:border-color .18s ease,box-shadow .18s ease;}
+.dsa-stop.izbr{border-color:var(--ink);box-shadow:inset 0 0 0 .5px var(--ink);}
+.dsa-stop-glava{appearance:none;-webkit-appearance:none;display:grid;grid-template-columns:32px minmax(0,1fr);align-items:start;gap:12px;width:100%;margin:0;padding:14px;border:0;background:none;
+  color:var(--ink);font:inherit;text-align:left;cursor:pointer;touch-action:manipulation;border-radius:var(--r-md);}
+@media(hover:hover){ .dsa-stop:not(.izbr) .dsa-stop-glava:hover{background:var(--green-m);} }
+.dsa-st{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1.5px solid var(--ink);border-radius:50%;font-size:var(--fs-14);font-weight:600;font-variant-numeric:tabular-nums;}
+.dsa-st svg{width:17px;height:17px;}
+.dsa-stop.nasl .dsa-st{background:var(--ink);color:var(--bg);}
+.dsa-stop.opr .dsa-st{border-color:var(--st-ok);background:color-mix(in srgb,var(--st-ok) 14%,var(--surface));color:var(--st-ok-ink);}
+.dsa-stop-t{display:flex;flex-direction:column;gap:3px;min-width:0;padding-top:1px;}
+.dsa-stop-vrh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;}
+.dsa-stop-ime{font-size:var(--fs-16);font-weight:600;line-height:1.3;overflow-wrap:anywhere;}
+.dsa-stop-ura{flex:0 0 auto;font-size:var(--fs-15);font-weight:600;font-variant-numeric:tabular-nums;}
+.dsa-stop-nasl{font-size:var(--fs-14);line-height:1.35;color:var(--mid);overflow-wrap:anywhere;}
+.dsa-stop-meta{font-size:var(--fs-13);color:var(--mid);font-variant-numeric:tabular-nums;}
+.dsa-stop.opr .dsa-stop-ime,.dsa-stop.opr .dsa-stop-ura{color:var(--mid);}
+.dsa-stop.opr .dsa-stop-meta{color:var(--st-ok-ink);}
+.dsa-stop-det{display:flex;flex-direction:column;gap:12px;padding:0 14px 14px 58px;}
+.dsa-opomba{margin:0;padding:10px 12px;border-radius:var(--r-sm);background:var(--green-m);font-size:var(--fs-14);font-weight:500;line-height:1.4;color:var(--ink);overflow-wrap:anywhere;white-space:pre-line;}
+.dsa-listi{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;}
+.dsa-listi li{display:flex;justify-content:space-between;gap:12px;font-size:var(--fs-13);color:var(--mid);font-variant-numeric:tabular-nums;}
+.dsa-listi li span:first-child{color:var(--ink);font-weight:500;}
+.dsa-moja-opomba{margin:0;font-size:var(--fs-14);line-height:1.4;overflow-wrap:anywhere;white-space:pre-line;}
+.dsa-moja-opomba span{display:block;margin-bottom:2px;font-size:var(--fs-12);color:var(--mid);}
+.dsa-akc{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.dsa-akc:has(> :only-child){grid-template-columns:1fr;}
+.dsa-gumb{appearance:none;-webkit-appearance:none;display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;margin:0;padding:0 14px;border:1px solid var(--line-strong);border-radius:var(--r-full);
+  background:var(--surface);color:var(--ink);font:600 var(--fs-15)/1.2 var(--sans);text-decoration:none;cursor:pointer;touch-action:manipulation;box-sizing:border-box;transition:background-color .15s ease,border-color .15s ease;}
+.dsa-gumb svg{width:18px;height:18px;flex:0 0 auto;}
+.dsa-gumb.dsa-glavni{background:var(--ink);border-color:var(--ink);color:var(--bg);}
+.dsa-gumb:active{background:var(--green-m);}
+.dsa-gumb.dsa-glavni:active{opacity:.85;background:var(--ink);}
+@media(hover:hover){ .dsa-gumb:not(.dsa-glavni):hover{border-color:var(--mid);} }
+.dsa-akc2{display:flex;flex-wrap:wrap;gap:6px 20px;}
+.dsa .dsa-akc2 .link-btn{padding:6px 0;font-size:var(--fs-14);color:var(--mid);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px;}
+.dsa-modal-vnos{display:block;min-height:88px;resize:none;line-height:1.4;}
+
+/* ozek telefon: podrobnosti čez celo širino kartice */
+@media(max-width:400px){
+  .dsa-stop-det{padding-left:14px;}
+  .dsa-dan-ime{font-size:var(--fs-20);}
+}
+/* računalnik in tablica počez: seznam levo, zemljevid desno čez višino zaslona */
+@media(min-width:900px){
+  .dsa-main{padding-top:22px;}
+  .dsa-vsebina{display:grid;grid-template-columns:minmax(340px,420px) minmax(0,1fr);gap:24px;align-items:start;}
+  .dsa-karta{grid-column:2;grid-row:1;top:calc(64px + 22px);height:calc(100dvh - 64px - 44px);box-shadow:none;}
+  .dsa-postaje{grid-column:1;grid-row:1;}
+}

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="sl" translate="no" data-theme="light" class="v5 dsa">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<title>SmartClean Dostava</title>
+<meta name="theme-color" content="#ffffff"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="Dostava"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://tiles.openfreemap.org https://nominatim.openstreetmap.org https://router.project-osrm.org; worker-src 'self' blob:; child-src 'self' blob:; base-uri 'self'; form-action 'self'"/>
+<link rel="manifest" href="manifest.json"/>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png"/>
+<link rel="apple-touch-icon" href="apple-touch-icon.png"/>
+<link rel="preload" href="fonts/playfair-display-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin/>
+<link rel="preload" href="fonts/archivo-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin/>
+<link rel="stylesheet" href="portal.css"/>
+<link rel="stylesheet" href="vendor/maplibre-gl.css"/>
+<link rel="stylesheet" href="dostava.css"/>
+<script src="tema.js"></script>
+</head>
+<body>
+
+<!-- ══════════ PRIJAVA ══════════ -->
+<div class="auth" id="auth" hidden>
+  <header class="auth-top">
+    <div class="topbar-in">
+      <div class="wordmark">Smart<span>Clean</span></div>
+    </div>
+  </header>
+  <div class="auth-main">
+    <div class="auth-slot">
+      <div class="auth-box" id="prijava">
+        <h1>Dostava</h1>
+        <form id="prijavaForm" novalidate>
+          <div class="field">
+            <label for="email">E-poštni naslov</label>
+            <input type="email" id="email" name="email" autocomplete="username" autocapitalize="off" required/>
+          </div>
+          <div class="field">
+            <label for="geslo">Geslo</label>
+            <input type="password" id="geslo" name="geslo" autocomplete="current-password" required/>
+          </div>
+          <button type="submit" class="btn" id="prijavaBtn">Prijavi se</button>
+        </form>
+        <div class="msg" id="prijavaMsg" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ VOŽNJA ══════════ -->
+<div class="dsa-app" id="app" hidden>
+  <header class="topbar">
+    <div class="topbar-in">
+      <div class="wordmark">Smart<span>Clean</span></div>
+      <button type="button" class="dsa-jaz" id="jaz" aria-haspopup="menu" aria-expanded="false"><span class="dsa-jaz-av" id="jazAv"></span><span class="dsa-jaz-ime" id="jazIme"></span></button>
+    </div>
+  </header>
+  <main class="dsa-main">
+    <div class="dsa-glava">
+      <div class="dsa-dan">
+        <h1 class="dsa-dan-ime" id="danIme"></h1>
+        <p class="dsa-dan-pod" id="danPod"></p>
+      </div>
+      <div class="dsa-dan-nav">
+        <button type="button" class="pris-nav" id="danNazaj" aria-label="Prejšnji dan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <button type="button" class="dat-danes" id="danDanes" hidden>Danes</button>
+        <button type="button" class="pris-nav" id="danNaprej" aria-label="Naslednji dan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+    </div>
+    <div class="dsa-vsebina">
+      <section class="dsa-karta" id="karta" aria-label="Zemljevid">
+        <div class="dsa-karta-in" id="kartaIn"></div>
+        <div class="dsa-karta-gumbi">
+          <button type="button" class="dsa-kg" id="kgJaz" aria-label="Moja lokacija" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/><circle cx="12" cy="12" r="7"/></svg></button>
+          <button type="button" class="dsa-kg" id="kgVse" aria-label="Vse postaje"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        </div>
+      </section>
+      <section class="dsa-postaje" id="postaje" aria-live="polite"></section>
+    </div>
+  </main>
+</div>
+
+<script src="config.js"></script>
+<script src="supabase.js"></script>
+<script src="vendor/maplibre-gl-csp.js"></script>
+<script src="dostava.js"></script>
+</body>
+</html>
