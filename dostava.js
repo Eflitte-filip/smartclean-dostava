@@ -7,18 +7,19 @@
    Zemljevid: MapLibre + OpenFreeMap (svetla / temna karta). Lokacije strank: iz naslova (OpenStreetMap
    Nominatim, enkrat na naslov, shrani se v bazo) ali voznik stranko postavi na svoj položaj. Pot po
    cestah: OSRM. Navigacija: Google Maps, Apple Zemljevidi ali Waze (izbira v meniju).
-   Položaj telefona ostane na telefonu (le za piko na zemljevidu, razdalje in začetek poti).
-   Brez povezave: potrditev se shrani na telefonu in pošlje, ko je povezava spet tu (s časom potrditve). */
+   Položaj telefona ostane na telefonu (pika na zemljevidu in razdalje); za izračun poti gre v usmerjevalnik le
+   zaokrožen na približno 100 m.
+   Potrditev gre najprej v vrsto na telefonu in šele nato v portal: zaprta aplikacija ali izgubljen signal je ne izgubi. */
 (function () {
   'use strict';
-  var DS_VER = '1.0';
+  var DS_VER = '1.1';   // ob objavi enako v verzija.json
   var cfg = window.SC_CONFIG || {};
   var $ = function (id) { return document.getElementById(id); };
   var LS = {
     beri: function (k, d) { try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     pisi: function (k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   };
-  var NI_DOSTOPA = 'Ta račun nima dostopa do dostav.';
+  var NI_DOSTOPA = 'Ta račun nima dostopa do dostav.', NI_POVEZAVE = 'Ni povezave z internetom.';
 
   /* ══════════ POVEZAVA ══════════ trak pod zgornjo vrstico (kot portal) */
   var POV = { stanje: 'ok', cakaj: 2000, ura: null, tik: null, do: 0, el: null, merim: false };
@@ -73,10 +74,11 @@
     if (POV.stanje === 'ok' || POV.stanje === 'spet') return;
     clearTimeout(POV.ura); POV.stanje = 'spet'; povRisi();
     setTimeout(function () { if (POV.stanje === 'spet') { POV.stanje = 'ok'; povRisi(); } }, 1800);
-    if (JAZ) { posljiCakajoce().then(function () { nalozi(true); }); }
+    osveziVse();
   }
+  function osveziVse() { if (!JAZ) return; kartaZnova(); posljiCakajoce().then(function () { nalozi(true); }); }
   window.addEventListener('offline', povIzpad);
-  window.addEventListener('online', function () { if (POV.stanje === 'ni') povPoskus(); else if (JAZ) posljiCakajoce().then(function () { nalozi(true); }); });
+  window.addEventListener('online', function () { if (POV.stanje === 'ni') povPoskus(); else osveziVse(); });
 
   var sb = null;
   try {
@@ -84,6 +86,35 @@
       sb = window.supabase.createClient(cfg.url, cfg.key, { global: { fetch: povFetch }, auth: { storageKey: 'sc-dostava-seja', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
     }
   } catch (e) { sb = null; }
+
+  /* ── prijava na telefonu ──
+     Žeton velja uro. Ko ga brez signala ni mogoče osvežiti, bi knjižnica zahtevo poslala z javnim ključem in baza bi
+     odgovorila »ni dovoljenja«. To je izpad povezave, ne zavrnitev, zato vsak klic najprej preveri žeton. */
+  function shranjenaSeja() { var s = LS.beri('sc-dostava-seja', null); return s && s.user && s.user.id ? s : null; }
+  async function zeton() {
+    if (!sb) return false;
+    var s = shranjenaSeja();
+    if (s && s.access_token && (s.expires_at || 0) * 1000 > Date.now() + 95000) return true;   // knjižnica ga osveži 90 s pred iztekom
+    if (!s || POV.stanje === 'ni' || navigator.onLine === false) return false;
+    try { if (sb.auth.lastRefreshFailure) sb.auth.lastRefreshFailure = null; } catch (e) {}   // neuspeh si sicer zapomni za minuto
+    var r = null; try { r = await zRokom(sb.auth.getSession(), 20000); } catch (e) {}
+    return !!(r && r.data && r.data.session && r.data.session.access_token);
+  }
+  async function klic(ime, podatki) {
+    for (var i = 0; ; i++) {
+      if (!(await zeton())) return { data: null, status: 0, error: { message: NI_POVEZAVE } };
+      var r; try { r = await zRokom(sb.rpc(ime, podatki)); } catch (e) { r = { data: null, status: 0, error: e }; }
+      if (i || !r.error || !(r.status === 401 || /^PGRST30[1-3]$/.test(r.error.code || ''))) return r;
+      var o = null; try { o = await zRokom(sb.auth.refreshSession(), 20000); } catch (e) {}   // ura telefona zaostaja: za bazo je žeton že potekel
+      if (!(o && o.data && o.data.session)) return { data: null, status: 0, error: { message: NI_POVEZAVE } };
+    }
+  }
+  // napaka, ki mine sama (povezava, preobremenjen strežnik): vnos počaka in se pošlje znova
+  function zacasna(r) {
+    var k = String(r.error.code || ''), s = r.status;
+    if (/^(P0|22|23|42)/.test(k)) return false;
+    return jeOmrezna(r.error) || s === 0 || s === 401 || s === 408 || s === 429 || s >= 500 || /^(57|53|08|40|55|XX|PGRST0)/.test(k);
+  }
 
   /* ══════════ POMOŽNE ══════════ */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -106,6 +137,8 @@
     var x = Math.sin(dLa / 2) * Math.sin(dLa / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) * Math.sin(dLo / 2);
     return 2 * R * Math.asin(Math.min(1, Math.sqrt(x)));
   }
+  function datumKratko(iso) { var d = String(iso).split('-'); return +d[2] + '. ' + +d[1] + '.'; }
+  function brezPike(t) { t = String(t == null ? '' : t); return /[^.]\.$/.test(t) && !/[.!?]\s+[A-ZČŠŽ]/.test(t) ? t.slice(0, -1) : t; }   // en stavek brez pike, dva s piko (kot portal)
   function km(m) { return m < 950 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : (m < 9950 ? (m / 1000).toFixed(1).replace('.', ',') : Math.round(m / 1000)) + ' km'; }
   function trajanje(s) { var m = Math.round(s / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; }
   function jeOmrezna(e) { return !!(e && e.code === 'TIMEOUT') || /fetch|network|load failed|timeout|ni povezave|aborterror/i.test(String((e && (e.message || e.name)) || e || '')); }
@@ -117,17 +150,18 @@
   }
   function napakaBesedilo(e) {
     var m = String((e && (e.message || e.error_description || e.details)) || e || '').trim(), k = String((e && e.code) || '');
-    if (k === 'TIMEOUT') return 'Ni odgovora. Preveri povezavo in poskusi znova.';
+    if (k === 'TIMEOUT') return 'Strežnik se ne odziva.';
     if (jeOmrezna(m)) return 'Ni povezave z internetom.';
     if (/jwt expired|invalid jwt|refresh token|not authenticated/i.test(m)) return 'Prijava je potekla.';
-    if (k === '42501') return /[čšž]/i.test(m) ? m : 'Za to nimaš dovoljenja.';
-    if (/[čšžČŠŽ]/.test(m) && m.length < 160 && !/[a-z]+_[a-z]+|[{}]/.test(m)) return m;
-    return 'Nekaj je šlo narobe. Poskusi znova.';
+    // naše sporočilo iz baze: slovenski stavek s piko, brez tehničnih izrazov
+    if (/^[A-ZČŠŽ][^{}_]{3,158}\.$/.test(m) && !/\b(the|not|could|cannot|invalid|permission|policy|violates|relation|column|function|constraint)\b/i.test(m)) return m.replace(/ nimate /, ' ni ');
+    if (k === '42501') return 'Za to ni dovoljenja.';
+    return 'Ni uspelo. Poskusi znova.';
   }
   var _toast = null, _toastUra = null;
   function toast(t, akcija) {
     if (!_toast) { _toast = document.createElement('div'); _toast.className = 'sc-toast'; _toast.setAttribute('role', 'status'); _toast.setAttribute('aria-live', 'polite'); document.body.appendChild(_toast); }
-    _toast.textContent = t; _toast._n = (_toast._n || 0) + 1;
+    _toast.textContent = brezPike(t); _toast._n = (_toast._n || 0) + 1;
     _toast.classList.toggle('z-akcijo', !!akcija);
     if (akcija) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'sc-toast-akc'; b.textContent = akcija.besedilo;
@@ -149,7 +183,8 @@
         '<div class="sc-modal-acts"><button type="button" class="sc-modal-btn ghost" data-no></button><button type="button" class="sc-modal-btn ' + (opts.nevarno ? 'danger' : 'primary') + '" data-yes></button></div></div>';
       back.querySelector('h4').textContent = opts.naslov || '';
       var p = back.querySelector('p'); if (opts.sporocilo) p.textContent = opts.sporocilo; else p.remove();
-      var inp = back.querySelector('.sc-modal-input'); if (inp) inp.value = opts.privzeto || '';
+      back.querySelector('.sc-modal').setAttribute('aria-label', opts.naslov || '');
+      var inp = back.querySelector('.sc-modal-input'); if (inp) { inp.value = opts.privzeto || ''; inp.setAttribute('aria-label', opts.naslov || 'Opomba'); }
       back.querySelector('[data-no]').textContent = opts.preklici || 'Prekliči';
       back.querySelector('[data-yes]').textContent = opts.potrdi || 'Potrdi';
       document.body.appendChild(back);
@@ -160,7 +195,7 @@
       function tipka(e) { if (e.key === 'Escape') zapri(vnos ? null : false); else if (e.key === 'Enter' && !vnos) { e.preventDefault(); zapri(true); } }
       back.querySelector('[data-no]').addEventListener('click', function () { if (!zgodaj()) zapri(vnos ? null : false); });
       back.querySelector('[data-yes]').addEventListener('click', function () { if (!zgodaj()) zapri(vnos ? inp.value : true); });
-      back.addEventListener('click', function (e) { if (e.target === back && !zgodaj()) zapri(vnos ? null : false); });
+      back.addEventListener('click', function (e) { if (e.target === back && !zgodaj() && !(vnos && inp.value.trim() !== (opts.privzeto || '').trim())) zapri(vnos ? null : false); });   // napisano ostane ob dotiku mimo
       document.addEventListener('keydown', tipka);
       setTimeout(function () { if (inp) inp.focus(); else back.querySelector('[data-yes]').focus(); }, 60);
     });
@@ -194,43 +229,64 @@
     if (kaj !== 'app') { zapriMeni(); gpsUstavi(); }
     if (POV.stanje !== 'ok') povRisi();
   }
+  function prijavaMsg(t) { var m = $('prijavaMsg'); m.className = 'msg' + (t ? ' bad show' : ''); m.textContent = brezPike(t); }   // brez razreda .show je sporočilo skrito
   function prijavaPokazi(msg) {
     JAZ = null; pokazi('prijava');
-    $('prijavaMsg').textContent = msg || '';
+    prijavaMsg(msg);
     setTimeout(function () { ($('email').value ? $('geslo') : $('email')).focus(); }, 60);
   }
   async function prijava(e) {
     e.preventDefault();
-    var em = $('email').value.trim(), pw = $('geslo').value, btn = $('prijavaBtn'), m = $('prijavaMsg');
-    if (!em || !pw) { m.textContent = 'Vpiši e-poštni naslov in geslo.'; return; }
-    if (!sb) { m.textContent = 'Ni povezave z internetom.'; return; }
-    btn.disabled = true; btn.textContent = 'Prijavljam …'; m.textContent = '';
+    var em = $('email').value.trim(), pw = $('geslo').value, btn = $('prijavaBtn');
+    if (!em) { prijavaMsg('Vpišite e-naslov.'); $('email').focus(); return; }
+    if (!pw) { prijavaMsg('Vpišite geslo.'); $('geslo').focus(); return; }
+    if (!sb) { prijavaMsg('Ni povezave z internetom.'); return; }
+    btn.disabled = true; btn.textContent = 'Prijavljam …'; prijavaMsg('');
     try {
       var r = await zRokom(sb.auth.signInWithPassword({ email: em, password: pw }));
       if (r.error) throw r.error;
       $('geslo').value = '';
       await vstopi(r.data.session);
     } catch (er) {
-      m.textContent = /invalid login|invalid_grant|credentials/i.test((er && er.message) || '') ? 'Napačen e-poštni naslov ali geslo.' : napakaBesedilo(er);
+      prijavaMsg(/invalid login|invalid_grant|credentials/i.test((er && er.message) || '') ? 'Napačen e-naslov ali geslo.' : napakaBesedilo(er));
     } finally { btn.disabled = false; btn.textContent = 'Prijavi se'; }
   }
+  /* zadnji naloženi dnevi na telefonu: seznam je viden takoj in brez povezave */
+  function dnevi() { var z = LS.beri('sc-dostava-zadnje', null); return z && JAZ && z.uid === JAZ.uid && z.dnevi && typeof z.dnevi === 'object' ? z.dnevi : {}; }
+  function dnevShrani() {
+    if (!JAZ || !DS.postaje) return;
+    var d = dnevi(); d[DS.dan] = { postaje: DS.postaje, cas: DS.nalozeno || Date.now() };
+    Object.keys(d).sort().slice(0, -5).forEach(function (k) { if (k !== danes() && k !== DS.dan) delete d[k]; });
+    LS.pisi('sc-dostava-zadnje', { uid: JAZ.uid, dnevi: d });
+  }
+  function dnevBeri() {
+    var z = dnevi()[DS.dan]; if (!z || !Array.isArray(z.postaje)) return;
+    DS.postaje = z.postaje; DS.nalozeno = z.cas || 0; uporabiCakajoce(); DS.izbrana = (naslednja() || {}).org || null;
+  }
   async function vstopi(seja) {
-    JAZ = { uid: seja.user.id, email: seja.user.email || '', ime: LS.beri('sc-dostava-ime', '') || seja.user.email || '' };
+    var ime = LS.beri('sc-dostava-ime', null);
+    JAZ = { uid: seja.user.id, email: seja.user.email || '', ime: (ime && ime.uid === seja.user.id && ime.ime) || seja.user.email || '' };
+    DS.dan = danes(); DS.postaje = null; DS.izbrana = null; DS.napaka = ''; DS.nalozeno = 0; DS.ostanek = null; DS._rocno = false; DS._podpis = null; DS._prilagojeno = false; DS._premaknjena = false;
     risiJaz(); pokazi('app');
-    kartaZacni();
-    var zad = LS.beri('sc-dostava-zadnje', null);   // zadnji naloženi dan (tudi brez povezave)
-    if (zad && zad.uid === JAZ.uid && zad.dan === DS.dan && Array.isArray(zad.postaje)) { DS.postaje = zad.postaje; DS.nalozeno = zad.cas || 0; uporabiCakajoce(); risi(); }
-    else risi();
+    kartaZacni(); dnevBeri();
+    risi(); kartaPostaje(true); gpsZacni();
     await posljiCakajoce();
     await nalozi();
-    gpsZacni();
   }
+  var _odjavljam = false;
   async function odjava() {
-    var c = cakajoce(); if (c.length && !(await modal({ naslov: 'Odjava', sporocilo: sklon(c.length, 'potrditev še ni poslana', 'potrditvi še nista poslani', 'potrditve še niso poslane', 'potrditev še ni poslanih') + '.', potrdi: 'Odjavi', nevarno: true }))) return;
-    LS.pisi('sc-dostava-cakajo', null); LS.pisi('sc-dostava-zadnje', null); LS.pisi('sc-dostava-ime', null);
-    try { await sb.auth.signOut({ scope: 'local' }); } catch (e) {}
+    var n = neposlane().length;   // ostanejo na telefonu, a se pošljejo šele, ko se isti voznik spet prijavi
+    if (n && !(await modal({ naslov: 'Odjava', sporocilo: sklon(n, 'potrditev še ni poslana. Pošlje', 'potrditvi še nista poslani. Pošljeta', 'potrditve še niso poslane. Pošljejo', 'potrditev še ni poslanih. Pošlje') + ' se ob naslednji prijavi.', potrdi: 'Odjavi' }))) return;
+    await odjavi();
+  }
+  async function odjavi(msg) {
+    LS.pisi('sc-dostava-zadnje', null); LS.pisi('sc-dostava-ime', null);
+    _odjavljam = true;
+    try { await zRokom(sb.auth.signOut({ scope: 'local' }), 6000); } catch (e) {}
+    _odjavljam = false;
+    LS.pisi('sc-dostava-seja', null);
     DS.postaje = null; DS.izbrana = null; kartaPocisti();
-    prijavaPokazi();
+    prijavaPokazi(msg);
   }
   function risiJaz() {
     if (!JAZ) return;
@@ -274,26 +330,26 @@
   /* ══════════ POSTAJE DNEVA ══════════ */
   async function nalozi(tiho) {
     if (!JAZ || !sb) return;
-    var g = ++DS.gen, dan = DS.dan;
+    var g = ++DS.gen, dan = DS.dan, zac = Date.now();
     DS.nalagam = true; if (!tiho) risiGlavo();
-    var r;
-    try { r = await zRokom(sb.rpc('dostava_dan', { p_dan: dan })); } catch (e) { r = { error: e }; }
+    var r = await klic('dostava_dan', { p_dan: dan });
     if (g !== DS.gen) return;
     DS.nalagam = false;
+    if (!JAZ) return;
     if (r.error) {
-      if (r.error.code === '42501') { try { await sb.auth.signOut({ scope: 'local' }); } catch (e) {} prijavaPokazi(NI_DOSTOPA); return; }
-      if (/jwt|refresh token|not authenticated/i.test(r.error.message || '')) { prijavaPokazi('Prijava je potekla.'); return; }
+      if (r.error.code === '42501') { odjavi(NI_DOSTOPA); return; }
       DS.napaka = napakaBesedilo(r.error); risi(); return;
     }
+    if (DS.sprejeto > zac) { nalozi(tiho); return; }   // potrditev je prispela med branjem: seznam je že zastarel
     var d = r.data || {};
     DS.napaka = '';
-    if (d.ime && JAZ) { JAZ.ime = d.ime; LS.pisi('sc-dostava-ime', d.ime); risiJaz(); }
-    var podpis = JSON.stringify(d.postaje || []) + '|' + JSON.stringify(cakajoce());
+    if (d.ime) { JAZ.ime = d.ime; LS.pisi('sc-dostava-ime', { uid: JAZ.uid, ime: d.ime }); risiJaz(); }
+    var podpis = dan + JSON.stringify(d.postaje || []) + '|' + JSON.stringify(cakajoce());
     DS.nalozeno = Date.now();
-    if (tiho && DS.postaje && podpis === DS._podpis) return;
+    if (tiho && DS.postaje && podpis === DS._podpis) { poisciLokacije(); return; }   // naslovi, ki jih ob izpadu ni bilo mogoče poiskati
     DS._podpis = podpis;
     DS.postaje = uredi(d.postaje || []);
-    if (dan === danes()) LS.pisi('sc-dostava-zadnje', { uid: JAZ.uid, dan: dan, postaje: DS.postaje, cas: DS.nalozeno });
+    dnevShrani();
     uporabiCakajoce();
     if (DS.izbrana && !postaja(DS.izbrana)) DS.izbrana = null;
     if (!DS.izbrana && !DS._rocno) DS.izbrana = (naslednja() || {}).org || null;
@@ -309,16 +365,15 @@
   function lahkoPotrdi() { var t = danes(); return DS.dan <= t && DS.dan >= dodajDni(t, -14); }
   function naDan(iso) {
     if (iso === DS.dan) return;
-    DS.dan = iso; DS.postaje = null; DS.izbrana = null; DS._rocno = false; DS._prilagojeno = false; DS.napaka = ''; DS.ostanek = null;
-    var zad = LS.beri('sc-dostava-zadnje', null);
-    if (zad && JAZ && zad.uid === JAZ.uid && zad.dan === iso && Array.isArray(zad.postaje)) { DS.postaje = zad.postaje; uporabiCakajoce(); DS.izbrana = (naslednja() || {}).org || null; }
+    DS.dan = iso; DS.postaje = null; DS.izbrana = null; DS._rocno = false; DS._prilagojeno = false; DS.napaka = ''; DS.ostanek = null; DS._podpis = null;
+    dnevBeri();
     risi(); kartaPostaje(true);
     if (iso === danes()) gpsZacni(); else gpsUstavi();
     nalozi();
   }
 
   function navUrl(p) {
-    var n = navIzbira(), ima = p.lat != null && p.lon != null;
+    var n = navIzbira(), ima = p.lat != null && p.lon != null && (p.rocno || !p.naslov);   // iskanje naslova včasih najde le vas ali pošto: tam vodi besedilo naslova
     var cilj = ima ? (+p.lat).toFixed(6) + ',' + (+p.lon).toFixed(6) : encodeURIComponent(p.naslov || p.ime);
     if (n === 'apple') return 'https://maps.apple.com/?daddr=' + cilj + '&dirflg=d';
     if (n === 'waze') return 'https://waze.com/ul?' + (ima ? 'll=' : 'q=') + cilj + '&navigate=yes';
@@ -342,14 +397,13 @@
   function risi() {
     risiGlavo();
     var box = $('postaje'), ps = DS.postaje;
-    if (!ps) { box.innerHTML = DS.napaka ? '' : '<div class="sc-load" aria-hidden="true"><span class="sc-load-line"></span></div>'; return; }
-    if (!ps.length) { box.innerHTML = ''; return; }
+    if (!ps || !ps.length) { box.innerHTML = zavrnjeneHtml() + (ps || DS.napaka ? '' : '<div class="sc-load" aria-hidden="true"><span class="sc-load-line"></span></div>'); zavrnjeneVezi(box); return; }
     var nasl = naslednja(), jaz = DS.dan === danes() && GPS.pos ? GPS.pos : null, smePotrditi = lahkoPotrdi();
-    box.innerHTML = ps.map(function (p, i) {
+    box.innerHTML = zavrnjeneHtml() + ps.map(function (p, i) {
       var opr = dostavljena(p), izbr = p.org === DS.izbrana, ima = p.lat != null && p.lon != null;
       var listi = p.listi || [], kosov = listi.reduce(function (s, l) { return s + (l.kosov || 0); }, 0);
       var meta = opr ? esc('Dostavljeno ' + ura(p.opravljeno_at) + (p.opravil && (!JAZ || p.opravil !== JAZ.ime) ? ' · ' + p.opravil : '') + (p.caka ? ' · čaka na povezavo' : ''))
-        : [listi.length ? esc(sklonListov(listi.length) + ' · ' + sklonKosov(kosov)) : '', ima ? '<span class="dsa-raz" data-raz="' + esc(p.org) + '">' + (jaz ? km(razdalja(jaz, p)) : '') + '</span>' : ''].filter(Boolean).join('<span class="dsa-pika"> · </span>');
+        : [p.caka ? 'Čaka na povezavo' : '', listi.length ? esc(sklonListov(listi.length) + ' · ' + sklonKosov(kosov)) : '', ima ? '<span class="dsa-raz" data-raz="' + esc(p.org) + '">' + (jaz ? km(razdalja(jaz, p)) : '') + '</span>' : ''].filter(Boolean).join('<span class="dsa-pika"> · </span>');
       var det = '';
       if (izbr) {
         det = '<div class="dsa-stop-det">' +
@@ -378,9 +432,10 @@
     box.querySelectorAll('.dsa-stop-glava').forEach(function (b) {
       b.addEventListener('click', function () { var org = b.parentNode.dataset.org; izberi(DS.izbrana === org ? null : org, true); });
     });
+    zavrnjeneVezi(box);
     var g = function (s) { return box.querySelector('.dsa-stop.izbr ' + s); };
-    if (g('[data-potrdi]')) g('[data-potrdi]').addEventListener('click', function () { potrdi(DS.izbrana, true); });
-    if (g('[data-ni]')) g('[data-ni]').addEventListener('click', function () { potrdi(DS.izbrana, false); });
+    if (g('[data-potrdi]')) g('[data-potrdi]').addEventListener('click', function () { if (Date.now() - _potrjenoOb > 700) potrdi(DS.izbrana, true); });   // dvojni dotik ne potrdi še naslednje postaje, ki se odpre pod prstom
+    if (g('[data-ni]')) g('[data-ni]').addEventListener('click', function () { if (Date.now() - _potrjenoOb > 700) { _potrjenoOb = Date.now(); potrdi(DS.izbrana, false); } });
     if (g('[data-opomba]')) g('[data-opomba]').addEventListener('click', function () { opomba(DS.izbrana); });
     if (g('[data-lokacija]')) g('[data-lokacija]').addEventListener('click', function () { postaviLokacijo(DS.izbrana); });
     osveziRazdalje(); kartaOznake();
@@ -390,74 +445,117 @@
     risi();
     var p = org && postaja(org);
     if (p && p.lat != null) kartaNa(p);
-    if (org && rocno === 'karta') { var el = document.querySelector('.dsa-stop[data-org="' + String(org).replace(/"/g, '') + '"]'); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    if (org && rocno) pokaziPostajo(org);   // tudi ob dotiku v seznamu: prejšnja kartica se zapre in nova se premakne
+  }
+  // kartica v celoti na zaslonu, tudi gumba (odmik v dostava.css: pod glavo in nad obvestilom)
+  function pokaziPostajo(org) {
+    var el = org && document.querySelector('.dsa-stop[data-org="' + String(org).replace(/"/g, '') + '"]');
+    if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
-  /* ── potrditev (brez povezave: na telefonu, pošlje se pozneje) ── */
-  function cakajoce() { var c = LS.beri('sc-dostava-cakajo', []); return Array.isArray(c) && JAZ ? c.filter(function (x) { return x.uid === JAZ.uid; }) : []; }
+  /* ── potrditev: najprej v vrsto na telefonu, nato v portal ── */
+  var VRSTA = 'sc-dostava-cakajo', _izidi = {}, _tece = null, _naslednji = null, _potrjenoOb = 0;
+  function vrsta() {
+    var c = LS.beri(VRSTA, []); if (!Array.isArray(c)) return [];
+    c.forEach(function (x) { if (!x.id) x.id = x.cas + x.org; });   // vnosi iz različice 1.0
+    return c;
+  }
+  function vrstaPopravi(id, kaj) { LS.pisi(VRSTA, vrsta().map(function (x) { return x.id === id ? Object.assign(x, kaj) : x; })); }
+  function vrstaOdstrani(id) { LS.pisi(VRSTA, vrsta().filter(function (x) { return x.id !== id; })); }
+  function cakajoce() { return JAZ ? vrsta().filter(function (x) { return x.uid === JAZ.uid; }) : []; }
+  function neposlane() { return cakajoce().filter(function (x) { return !x.zavrnjeno; }); }
+  // ista postaja istega dne ima v vrsti en vnos: zadnja odločitev in zadnja opomba
+  function vVrsto(x) {
+    var c = vrsta(), y = null;
+    c = c.filter(function (z) { if (z.uid !== x.uid || z.dan !== x.dan || z.org !== x.org) return true; y = z; return false; });
+    if (y) {
+      if (x.opravljeno == null && y.opravljeno != null) { x.opravljeno = y.opravljeno; x.cas = y.cas; }
+      if (x.opomba == null) x.opomba = y.opomba;
+    }
+    x.id = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    c.push(x); LS.pisi(VRSTA, c);
+    return x;
+  }
   function uporabiCakajoce() {
-    var c = cakajoce(); if (!c.length || !DS.postaje) return;
-    c.forEach(function (x) {
+    if (!DS.postaje) return;
+    DS.postaje.forEach(function (p) { p.caka = false; });
+    neposlane().forEach(function (x) {
       if (x.dan !== DS.dan) return; var p = postaja(x.org); if (!p) return;
-      if (x.opravljeno) { p.opravljeno_at = p.opravljeno_at || x.cas; p.opravil = p.opravil || (JAZ && JAZ.ime); } else { p.opravljeno_at = null; p.opravil = null; }
+      if (x.opravljeno === true) { p.opravljeno_at = p.opravljeno_at || x.cas; p.opravil = p.opravil || JAZ.ime; }
+      else if (x.opravljeno === false) { p.opravljeno_at = null; p.opravil = null; }
       if (x.opomba != null) p.opomba = x.opomba || null;
-      p.caka = true;
+      p.caka = !!x.caka;
     });
   }
-  function dodajCakajoco(x) {
-    var c = LS.beri('sc-dostava-cakajo', []); if (!Array.isArray(c)) c = [];
-    c = c.filter(function (y) { return !(y.uid === x.uid && y.dan === x.dan && y.org === x.org); });   // velja zadnja odločitev
-    c.push(x); LS.pisi('sc-dostava-cakajo', c);
-  }
-  var _posiljam = null;
+  // naenkrat teče eno pošiljanje; kar pride vmes, gre v naslednji krog
   function posljiCakajoce() {
-    if (_posiljam) return _posiljam;
-    _posiljam = (async function () {
-      var c = LS.beri('sc-dostava-cakajo', []); if (!Array.isArray(c) || !c.length || !JAZ) return;
-      for (var i = 0; i < c.length; i++) {
-        var x = c[i]; if (x.uid !== JAZ.uid) continue;
-        var r; try { r = await zRokom(sb.rpc('dostava_potrdi', { p_dan: x.dan, p_org: x.org, p_opravljeno: x.opravljeno, p_opomba: x.opomba == null ? null : x.opomba, p_cas: x.cas })); } catch (e) { r = { error: e }; }
-        if (r.error && (jeOmrezna(r.error) || r.error.code === 'TIMEOUT')) return;   // še ni povezave: ostanejo
-        var ost = LS.beri('sc-dostava-cakajo', []).filter(function (y) { return !(y.uid === x.uid && y.dan === x.dan && y.org === x.org && y.cas === x.cas); });
-        LS.pisi('sc-dostava-cakajo', ost);
-        if (r.error) toast(napakaBesedilo(r.error));
-      }
-    })().finally(function () { _posiljam = null; });
-    return _posiljam;
+    if (!_tece) { _tece = posljiVse().catch(function () {}).then(function () { _tece = null; }); return _tece; }
+    if (!_naslednji) _naslednji = _tece.then(function () { _naslednji = null; return posljiCakajoce(); });
+    return _naslednji;
   }
-  async function potrdi(org, opravljeno, opombaBesedilo) {
-    var p = postaja(org); if (!p || !JAZ) return;
-    var zdaj = new Date().toISOString(), prej = { opravljeno_at: p.opravljeno_at, opravil: p.opravil, opomba: p.opomba, caka: p.caka };
-    var x = { uid: JAZ.uid, dan: DS.dan, org: org, opravljeno: opravljeno, opomba: opombaBesedilo === undefined ? null : opombaBesedilo, cas: zdaj };
-    if (opombaBesedilo === undefined) { p.opravljeno_at = opravljeno ? (p.opravljeno_at || zdaj) : null; p.opravil = opravljeno ? (p.opravil || JAZ.ime) : null; }
-    else p.opomba = opombaBesedilo || null;
-    var noviIzbor = opravljeno && opombaBesedilo === undefined && !prej.opravljeno_at;
-    if (noviIzbor) { var n = naslednja(); DS.izbrana = n ? n.org : null; DS._rocno = false; }
-    risi(); kartaPostaje(false);
-    if (noviIzbor) { var nn = DS.izbrana && postaja(DS.izbrana); if (nn && nn.lat != null) kartaNa(nn); }
-    var r; try { r = await zRokom(sb.rpc('dostava_potrdi', { p_dan: x.dan, p_org: org, p_opravljeno: opravljeno, p_opomba: x.opomba, p_cas: zdaj })); } catch (e) { r = { error: e }; }
-    if (r.error) {
-      if (jeOmrezna(r.error) || r.error.code === 'TIMEOUT') {
-        dodajCakajoco(x); p.caka = true; risi();
-        toast(opombaBesedilo !== undefined ? 'Opomba shranjena na telefonu' : (opravljeno ? p.ime + ' · dostavljeno, pošlje se ob povezavi' : p.ime + ' · preklicano, pošlje se ob povezavi'));
+  async function posljiVse() {
+    var seznam = neposlane();
+    for (var i = 0; i < seznam.length; i++) {
+      var x = seznam[i], uid = JAZ && JAZ.uid;
+      if (uid !== x.uid) return;
+      if (!vrsta().filter(function (y) { return y.id === x.id; }).length) continue;   // medtem jo je zamenjala novejša odločitev
+      var r = await klic('dostava_potrdi', { p_dan: x.dan, p_org: x.org, p_opravljeno: x.opravljeno == null ? null : x.opravljeno, p_opomba: x.opomba == null ? null : x.opomba, p_cas: x.cas });
+      if (r.error && zacasna(r)) {   // še ni povezave: vse ostanejo
+        neposlane().forEach(function (y) { if (!y.caka) vrstaPopravi(y.id, { caka: true }); });
+        uporabiCakajoce(); if (DS.postaje) risi();
         return;
       }
-      Object.assign(p, prej); risi(); kartaPostaje(false);
-      toast(napakaBesedilo(r.error)); return;
+      if (r.error) { vrstaPopravi(x.id, { zavrnjeno: napakaBesedilo(r.error) }); _izidi[x.id] = 'ne'; DS._podpis = null; continue; }   // ostane vidna, dokler je voznik ne zavrže ali pošlje znova
+      vrstaOdstrani(x.id); _izidi[x.id] = 'ok'; DS.sprejeto = Date.now();
+      var p = DS.dan === x.dan && postaja(x.org), d = r.data || {};
+      if (p) { p.opravljeno_at = d.opravljeno_at || null; p.opravil = d.opravil || null; p.opomba = d.opomba || null; dnevShrani(); uporabiCakajoce(); risi(); }
     }
-    var d = r.data || {}; p.opravljeno_at = d.opravljeno_at || null; p.opravil = d.opravil || null; p.opomba = d.opomba || null; p.caka = false;
-    if (DS.dan === danes()) LS.pisi('sc-dostava-zadnje', { uid: JAZ.uid, dan: DS.dan, postaje: DS.postaje, cas: Date.now() });
-    risi();
-    if (opombaBesedilo !== undefined) toast('Opomba shranjena');
-    else if (opravljeno && !prej.opravljeno_at) toast(p.ime + ' · dostavljeno', { besedilo: 'Razveljavi', ob: function () { DS.izbrana = org; potrdi(org, false); } });
+  }
+  async function potrdi(org, opravljeno, opombaBesedilo, dan, kdaj, imePostaje) {
+    if (!JAZ) return;
+    dan = dan || DS.dan;
+    var p = DS.dan === dan ? postaja(org) : null, leOpomba = opombaBesedilo !== undefined;
+    var prej = p ? { opravljeno_at: p.opravljeno_at, opravil: p.opravil, opomba: p.opomba } : {}, ime = p ? p.ime : (imePostaje || '');
+    var x = vVrsto({ uid: JAZ.uid, dan: dan, org: org, ime: ime, opravljeno: leOpomba ? null : opravljeno, opomba: leOpomba ? opombaBesedilo : null, cas: kdaj || new Date().toISOString() });
+    uporabiCakajoce();
+    var nova = !!p && opravljeno && !leOpomba && !prej.opravljeno_at;
+    if (nova) { _potrjenoOb = Date.now(); var n = naslednja(); DS.izbrana = n ? n.org : null; DS._rocno = false; }
+    risi(); kartaPostaje(false);
+    if (nova) { var nn = DS.izbrana && postaja(DS.izbrana); if (nn && nn.lat != null) kartaNa(nn); pokaziPostajo(DS.izbrana); }
+    await posljiCakajoce();
+    var izid = _izidi[x.id]; delete _izidi[x.id];
+    if (izid === 'ok') {
+      kartaPostaje(false);
+      if (leOpomba) toast('Opomba shranjena');
+      else if (nova) toast(ime + ' · dostavljeno', { besedilo: 'Razveljavi', ob: function () { if (DS.dan === dan) DS.izbrana = org; potrdi(org, false, undefined, dan); } });
+      else if (!opravljeno && prej.opravljeno_at) toast(ime + ' · ni dostavljeno', { besedilo: 'Razveljavi', ob: function () { potrdi(org, true, undefined, dan, prej.opravljeno_at, ime); } });   // vrne tudi prvotni čas
+      return;
+    }
+    if (izid === 'ne') {
+      var q = DS.dan === dan && postaja(org); if (q) Object.assign(q, prej);
+      risi(); kartaPostaje(false); nalozi(true); return;   // razlog je nad seznamom
+    }
+    if (neposlane().filter(function (y) { return y.id === x.id; }).length) toast(leOpomba ? 'Opomba shranjena na telefonu' : ime + (opravljeno ? ' · dostavljeno, pošlje se ob povezavi' : ' · preklicano, pošlje se ob povezavi'));
+  }
+  // zavrnjene potrditve (stranke ni več na poti, dan je predaleč nazaj …)
+  function zavrnjeneHtml() {
+    return cakajoce().filter(function (x) { return x.zavrnjeno; }).map(function (x) {
+      return '<div class="dsa-zavr" role="alert"><span class="dsa-zavr-t"><b>' + esc(x.ime || 'Postaja') + '</b>' + (x.opravljeno === true ? 'Dostavljeno ' : x.opravljeno === false ? 'Ni dostavljeno · ' : 'Opomba · ') + esc(datumKratko(x.dan) + (x.opravljeno === true ? ' ob ' + ura(x.cas) : '')) + (x.opomba ? '<br>' + esc(x.opomba) : '') + '</span>' +
+        '<span class="dsa-zavr-n">' + esc(brezPike(x.zavrnjeno)) + '</span>' +
+        '<span class="dsa-akc2"><button type="button" class="link-btn" data-znova="' + esc(x.id) + '">Poskusi znova</button><button type="button" class="link-btn" data-zavrzi="' + esc(x.id) + '">Zavrzi</button></span></div>';
+    }).join('');
+  }
+  function zavrnjeneVezi(box) {
+    box.querySelectorAll('[data-znova]').forEach(function (b) { b.addEventListener('click', function () { vrstaPopravi(b.dataset.znova, { zavrnjeno: '' }); uporabiCakajoce(); risi(); posljiCakajoce().then(function () { risi(); nalozi(true); }); }); });
+    box.querySelectorAll('[data-zavrzi]').forEach(function (b) { b.addEventListener('click', function () { vrstaOdstrani(b.dataset.zavrzi); risi(); }); });
   }
   async function opomba(org) {
-    var p = postaja(org); if (!p) return;
+    var p = postaja(org), dan = DS.dan; if (!p) return;
     var t = await modal({ naslov: 'Opomba · ' + p.ime, privzeto: p.opomba || '', potrdi: 'Shrani' }, true);
     if (t === null) return;
     t = String(t).trim();
     if (t === (p.opomba || '')) return;
-    potrdi(org, dostavljena(p), t);
+    potrdi(org, null, t, dan, undefined, p.ime);   // le opomba: potrditve se ne dotakne
   }
 
   /* ══════════ GPS ══════════ položaj ostane na telefonu */
@@ -500,10 +598,11 @@
     if (GPS.pos.acc > 150 || Date.now() - GPS.pos.t > 60000) { toast('Lokacija telefona ni dovolj natančna. Poskusi čez trenutek.'); return; }
     var ok = await modal({ naslov: p.ime, sporocilo: 'Stranko postavim na tvojo trenutno lokacijo (± ' + Math.round(GPS.pos.acc) + ' m)?', potrdi: 'Postavi' });
     if (!ok) return;
-    var r; try { r = await zRokom(sb.rpc('dostava_lokacija', { p_org: org, p_lat: GPS.pos.lat, p_lon: GPS.pos.lon, p_naslov: p.naslov, p_rocno: true })); } catch (e) { r = { error: e }; }
+    var kje = { lat: GPS.pos.lat, lon: GPS.pos.lon };
+    var r = await klic('dostava_lokacija', { p_org: org, p_lat: kje.lat, p_lon: kje.lon, p_naslov: p.naslov, p_rocno: true });
     if (r.error) { toast(napakaBesedilo(r.error)); return; }
     if (r.data && r.data.shranjeno === false) { toast('Naslov stranke se je vmes spremenil.'); nalozi(true); return; }
-    p.lat = GPS.pos.lat; p.lon = GPS.pos.lon; p.rocno = true;
+    p = postaja(org) || p; p.lat = kje.lat; p.lon = kje.lon; p.rocno = true; dnevShrani();   // seznam se je med tem lahko naložil znova
     risi(); kartaPostaje(false); potNacrtuj(true); toast('Lokacija shranjena');
   }
 
@@ -524,14 +623,15 @@
     try {
       while (GEO.vrsta.length) {
         var org = GEO.vrsta.shift(), p = postaja(org); if (!p || p.lat != null || !p.naslov) continue;
-        var naslov = p.naslov, t = await geoIsci(naslov);
+        var naslov = p.naslov, t;
+        try { t = await geoIsci(naslov); } catch (e) { break; }   // ni odgovora: znova ob naslednji osvežitvi
         if (!t) { var ne = LS.beri('sc-dostava-geo-ne', {}) || {}; ne[naslov.toLowerCase()] = Date.now(); LS.pisi('sc-dostava-geo-ne', ne); continue; }
-        var r; try { r = await zRokom(sb.rpc('dostava_lokacija', { p_org: org, p_lat: t.lat, p_lon: t.lon, p_naslov: naslov, p_rocno: false })); } catch (e) { r = { error: e }; }
+        var r = await klic('dostava_lokacija', { p_org: org, p_lat: t.lat, p_lon: t.lon, p_naslov: naslov, p_rocno: false });
         var q = postaja(org); if (!q || q.naslov !== naslov) continue;
         if (!r.error && r.data && r.data.lat != null) { q.lat = r.data.lat; q.lon = r.data.lon; q.rocno = !!r.data.rocno; }
         else if (r.error && !jeOmrezna(r.error)) { q.lat = t.lat; q.lon = t.lon; }   // brez pravice za zapis: vsaj na tem zemljevidu
         else { GEO.vrsta.push(org); break; }
-        kartaPostaje(false); risi(); potNacrtuj();
+        kartaPostaje(!DS._premaknjena); risi(); potNacrtuj();
       }
     } finally { GEO.tece = false; }
   }
@@ -541,9 +641,9 @@
     var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 12000);
     try {
       var r = await _izvFetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=si&accept-language=sl&q=' + encodeURIComponent(q), { signal: ctl.signal, headers: { Accept: 'application/json' } });
-      if (!r.ok) return null;
-      var j = await r.json(); return j && j[0] ? { lat: +j[0].lat, lon: +j[0].lon } : null;
-    } catch (e) { return null; } finally { clearTimeout(t); }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      var j = await r.json(); return j && j[0] ? { lat: +j[0].lat, lon: +j[0].lon } : null;   // null = naslova ni; napaka gre naprej
+    } finally { clearTimeout(t); }
   }
   async function geoIsci(naslov) {
     var n = String(naslov).replace(/\s+/g, ' ').trim();
@@ -556,7 +656,7 @@
   }
 
   /* ══════════ ZEMLJEVID ══════════ MapLibre + OpenFreeMap */
-  var K = { map: null, oznake: {}, jaz: null, slog: null, pot: null, potKljuc: '', potUra: 0, potGen: 0, nalozen: false };
+  var K = { map: null, oznake: {}, jaz: null, slog: null, pot: null, potKljuc: '', potUra: 0, potGen: 0, potNapaka: 0, nalozen: false, luknje: false };
   var SLOG = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' };
   function barva(ime) { return getComputedStyle(document.documentElement).getPropertyValue(ime).trim() || '#0a0a0a'; }
   function kartaZacni() {
@@ -570,12 +670,24 @@
       });
       K.map.touchZoomRotate.disableRotation();
       K.map.on('style.load', function () { K.nalozen = true; kartaSloji(); });
+      K.map.once('load', function () { setTimeout(kartaPodpis, 5000); });
+      K.map.on('zoomstart', function (e) { if (e.originalEvent) DS._premaknjena = true; });
       K.map.on('dragstart', function () { DS._premaknjena = true; if (GPS.sledi) { GPS.sledi = false; $('kgJaz').setAttribute('aria-pressed', 'false'); } });
       K.map.on('zoom', kartaNatancnost);
+      K.map.on('error', function () { K.luknje = true; });   // slog ali ploščice se niso naložili
       K.map.on('styleimagemissing', function (e) { try { if (!K.map.hasImage(e.id)) K.map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }); } catch (x) {} });   // ikona, ki je slog nima: prazna
     } catch (e) { K.map = null; $('karta').classList.add('dsa-karta-ni'); }
   }
+  // podpis virov zemljevida je ob odprtju viden, nato se zloži v gumb (i)
+  function kartaPodpis() { var a = document.querySelector('#kartaIn .maplibregl-ctrl-attrib.maplibregl-compact-show'); if (a) { a.classList.remove('maplibregl-compact-show'); a.removeAttribute('open'); } }
   function kartaPocisti() { Object.keys(K.oznake).forEach(function (k) { K.oznake[k].remove(); }); K.oznake = {}; K.pot = null; K.potKljuc = ''; DS.ostanek = null; kartaSloji(); }
+  // po izpadu: zemljevid, ki se brez signala ni naložil, in pot
+  function kartaZnova() {
+    K.potNapaka = 0; potNacrtuj(true);
+    if (!K.map || (K.nalozen && !K.luknje)) return;
+    K.luknje = false; K.nalozen = false;
+    try { K.map.setStyle(SLOG[K.slog], { diff: false }); } catch (e) {}
+  }
   function kartaSlog() {
     if (!K.map) return;
     var t = temaJe(); if (t === K.slog) return;
@@ -671,15 +783,15 @@
     if (dan < danes()) t = [];
     var jaz = dan === danes() && GPS.pos ? [GPS.pos.lon, GPS.pos.lat] : null;
     if (jaz && t.length) t.unshift(jaz);
-    if (t.length < 2) { K.pot = null; K.potKljuc = ''; DS.ostanek = null; kartaSloji(); risiGlavo(); return; }
+    if (t.length < 2) { K.potGen++; K.pot = null; K.potKljuc = ''; DS.ostanek = null; kartaSloji(); risiGlavo(); return; }
     // položaj zaokrožen na ~300 m: pot se ne računa ob vsakem premiku
     var kljuc = t.map(function (x, i) { var z = i === 0 && jaz ? 300 : 1e5; return Math.round(x[0] * z) / z + ',' + Math.round(x[1] * z) / z; }).join(';');
-    if (kljuc === K.potKljuc) return;
+    if (kljuc === K.potKljuc || Date.now() - K.potNapaka < 60000) return;   // usmerjevalnik ni odgovoril: vsaj minuto miru
     if (Date.now() - K.potUra < 15000 && K.potKljuc && K.potKljuc.split(';').slice(1).join(';') === kljuc.split(';').slice(1).join(';')) return;
     K.potKljuc = kljuc; K.potUra = Date.now();
     var g = ++K.potGen, ctl = new AbortController(), rok = setTimeout(function () { ctl.abort(); }, 12000);
     try {
-      var r = await _izvFetch('https://router.project-osrm.org/route/v1/driving/' + t.map(function (x) { return x[0].toFixed(6) + ',' + x[1].toFixed(6); }).join(';') + '?overview=full&geometries=geojson', { signal: ctl.signal });
+      var r = await _izvFetch('https://router.project-osrm.org/route/v1/driving/' + t.map(function (x, i) { var m = i === 0 && jaz ? 3 : 6; return x[0].toFixed(m) + ',' + x[1].toFixed(m); }).join(';') + '?overview=full&geometries=geojson', { signal: ctl.signal });
       var j = r.ok ? await r.json() : null;
       if (g !== K.potGen || dan !== DS.dan) return;
       var p = j && j.routes && j.routes[0];
@@ -688,7 +800,7 @@
       DS.ostanek = { m: p.distance, s: p.duration };
     } catch (e) {
       if (g !== K.potGen) return;
-      K.potKljuc = '';   // brez poti: ravne črte bi zavajale — le postaje
+      K.potKljuc = ''; K.potNapaka = Date.now();   // brez poti: ravne črte bi zavajale — le postaje
       K.pot = null; DS.ostanek = null;
     } finally { clearTimeout(rok); }
     kartaSloji(); risiGlavo();
@@ -696,6 +808,16 @@
 
   /* ══════════ ZAGON ══════════ */
   $('prijavaForm').addEventListener('submit', prijava);
+  (function () {   // očesce v polju za geslo (kot portal)
+    var g = $('geslo'), w = document.createElement('span'), b = document.createElement('button');
+    var oko = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>', zaprto = oko.replace('</svg>', '<path d="M4 4l16 16"/></svg>');
+    w.className = 'pw-wrap'; g.parentNode.insertBefore(w, g); w.appendChild(g);
+    b.type = 'button'; b.className = 'pw-eye'; b.tabIndex = -1; b.setAttribute('aria-label', 'Pokaži geslo'); b.innerHTML = oko; w.appendChild(b);
+    b.addEventListener('click', function () {
+      var kazi = g.type === 'password'; g.type = kazi ? 'text' : 'password'; b.innerHTML = kazi ? zaprto : oko; b.setAttribute('aria-label', kazi ? 'Skrij geslo' : 'Pokaži geslo');
+      try { g.focus(); g.setSelectionRange(g.value.length, g.value.length); } catch (e) {}
+    });
+  })();
   $('jaz').addEventListener('click', meni);
   $('danNazaj').addEventListener('click', function () { naDan(dodajDni(DS.dan, -1)); });
   $('danNaprej').addEventListener('click', function () { naDan(dodajDni(DS.dan, 1)); });
@@ -715,21 +837,37 @@
     if (document.hidden) { gpsUstavi(); return; }
     if (!JAZ || polnoc()) return;
     gpsZacni();
-    if (Date.now() - DS.nalozeno > 30000) posljiCakajoce().then(function () { nalozi(true); });
+    if (Date.now() - DS.nalozeno > 30000) osveziVse();
+    preveriRazlicico();
   });
   setInterval(function () {
     if (!JAZ || document.hidden) return;
-    if (polnoc() || modalOdprt()) return;
+    if (polnoc() || modalOdprt() || DS.nalagam || POV.stanje !== 'ok') return;   // po izpadu osveži povNazaj
     if (Date.now() - DS.nalozeno > 60000) posljiCakajoce().then(function () { nalozi(true); });
   }, 15000);
 
-  if (sb) sb.auth.onAuthStateChange(function (ev) { if (ev === 'SIGNED_OUT' && JAZ) prijavaPokazi(); });
+  if (sb) sb.auth.onAuthStateChange(function (ev) {
+    if (!JAZ) return;
+    if (ev === 'SIGNED_OUT' && !_odjavljam) prijavaPokazi('Prijava je potekla.');   // neposlane potrditve ostanejo na telefonu
+    else if (ev === 'TOKEN_REFRESHED' && (DS.napaka || neposlane().length)) setTimeout(osveziVse, 0);   // knjižnica med povratnim klicem drži zaklep
+  });
+
+  /* Nova različica: aplikacija je na telefonu lahko odprta ves teden. Naloži se znova ob vrnitvi vanjo, ko miruje. */
+  async function preveriRazlicico() {
+    if (location.protocol !== 'https:' && !window.__RAZLICICA) return;
+    try {
+      var r = await _izvFetch('verzija.json?v=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
+      var v = String((await r.json()).v || ''); if (!v || v === DS_VER) return;
+      var bil = LS.beri('sc-dostava-nalozeno', null); if (!bil || bil.v !== v) bil = { v: v, n: 0, t: 0 };
+      if (bil.n >= 3 || Math.abs(Date.now() - bil.t) < 10 * 60000 || modalOdprt() || _tece || document.querySelector('.dk-meni') || (!JAZ && ($('email').value || $('geslo').value))) return;   // predpomnilnik lahko vrne staro kodo: brez zanke
+      LS.pisi('sc-dostava-nalozeno', { v: v, n: bil.n + 1, t: Date.now() }); location.reload();
+    } catch (e) {}
+  }
+  setInterval(preveriRazlicico, 30 * 60000);
   if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
 
-  (async function zagon() {
-    if (!sb) { prijavaPokazi('Ni povezave z internetom.'); return; }
-    var s = null;
-    try { s = (await sb.auth.getSession()).data.session; } catch (e) {}
-    if (s && s.user) vstopi(s); else prijavaPokazi();
-  })();
+  // vstop takoj s sejo in zadnjim dnem s telefona (tudi brez signala); žeton se osveži ob prvem klicu
+  var _seja = sb && shranjenaSeja();
+  if (_seja) vstopi(_seja); else prijavaPokazi(sb ? '' : NI_POVEZAVE);
+  setTimeout(preveriRazlicico, 4000);
 })();
