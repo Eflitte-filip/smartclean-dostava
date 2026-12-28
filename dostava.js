@@ -12,7 +12,7 @@
    Potrditev gre najprej v vrsto na telefonu in šele nato v portal: zaprta aplikacija ali izgubljen signal je ne izgubi. */
 (function () {
   'use strict';
-  var DS_VER = '1.2';   // ob objavi enako v verzija.json
+  var DS_VER = '1.3';   // ob objavi enako v verzija.json
   var cfg = window.SC_CONFIG || {};
   var $ = function (id) { return document.getElementById(id); };
   var LS = {
@@ -25,13 +25,14 @@
   var POV = { stanje: 'ok', cakaj: 2000, ura: null, tik: null, do: 0, el: null, merim: false };
   var _izvFetch = window.fetch.bind(window);
   function povFetch(vir, opt) {
-    return _izvFetch(vir, opt).then(function (r) { if (POV.stanje === 'ni' || POV.stanje === 'povezujem') povNazaj(); return r; },
-      function (e) { if (!(e && e.name === 'AbortError')) povNapaka(); throw e; });
+    var visi = setTimeout(povMeri, 6000);
+    return _izvFetch(vir, opt).then(function (r) { clearTimeout(visi); if (POV.stanje === 'ni' || POV.stanje === 'povezujem') povNazaj(); return r; },
+      function (e) { clearTimeout(visi); if (!(e && e.name === 'AbortError')) povNapaka(); throw e; });
   }
   function povNapaka() { if (navigator.onLine === false) povIzpad(); else povMeri(); }
   async function povMeri() {
     if (POV.merim || POV.stanje !== 'ok') return;
-    POV.merim = true; var ok = await povPreveri(10000); POV.merim = false;
+    POV.merim = true; var ok = await povPreveri(8000); POV.merim = false;
     if (!ok) povIzpad();
   }
   function povTrak() {
@@ -197,7 +198,8 @@
       back.querySelector('[data-yes]').addEventListener('click', function () { if (!zgodaj()) zapri(vnos ? inp.value : true); });
       back.addEventListener('click', function (e) { if (e.target === back && !zgodaj() && !(vnos && inp.value.trim() !== (opts.privzeto || '').trim())) zapri(vnos ? null : false); });   // napisano ostane ob dotiku mimo
       document.addEventListener('keydown', tipka);
-      setTimeout(function () { if (inp) inp.focus(); else back.querySelector('[data-yes]').focus(); }, 60);
+      // na dotik dobi fokus okno, ne gumb: Safari okoli gumba izriše debel obroč
+      setTimeout(function () { var m = back.querySelector('.sc-modal'); if (inp) inp.focus(); else if (matchMedia('(hover:hover)').matches) back.querySelector('[data-yes]').focus(); else { m.tabIndex = -1; m.focus({ preventScroll: true }); } }, 60);
     });
   }
   function modalOdprt() { return !!document.querySelector('.sc-modal-back'); }
@@ -229,7 +231,12 @@
     if (kaj !== 'app') { zapriMeni(); gpsUstavi(); }
     if (POV.stanje !== 'ok') povRisi();
   }
-  function prijavaMsg(t) { var m = $('prijavaMsg'); m.className = 'msg' + (t ? ' bad show' : ''); m.textContent = brezPike(t); }   // brez razreda .show je sporočilo skrito
+  // napaka ob prijavi: vrstica pod poljema (prostor je zanjo pripravljen), polje z napako rdeče – enako kot v portalu; brez razreda .show je sporočilo skrito
+  function prijavaMsg(t, polje) {
+    ['email', 'geslo'].forEach(function (i) { $(i).classList.toggle('polje-napaka', !!t && i === polje); });
+    var m = $('prijavaMsg'); m.className = 'msg' + (t ? ' bad show' : ''); m.textContent = brezPike(t); if (t && polje) $(polje).focus();
+  }
+  function napakaPrijave(e) { var t = napakaBesedilo(e); return /^Ni uspelo/.test(t) ? 'Prijava ni uspela. Poskusite znova.' : t; }
   function prijavaPokazi(msg) {
     JAZ = null; pokazi('prijava');
     prijavaMsg(msg);
@@ -238,8 +245,8 @@
   async function prijava(e) {
     e.preventDefault();
     var em = $('email').value.trim(), pw = $('geslo').value, btn = $('prijavaBtn');
-    if (!em) { prijavaMsg('Vpišite e-naslov.'); $('email').focus(); return; }
-    if (!pw) { prijavaMsg('Vpišite geslo.'); $('geslo').focus(); return; }
+    if (!em) { prijavaMsg('Vpišite e-naslov.', 'email'); return; }
+    if (!pw) { prijavaMsg('Vpišite geslo.', 'geslo'); return; }
     if (!sb) { prijavaMsg('Ni povezave z internetom.'); return; }
     btn.disabled = true; btn.textContent = 'Prijavljam …'; prijavaMsg('');
     try {
@@ -248,7 +255,7 @@
       $('geslo').value = '';
       await vstopi(r.data.session);
     } catch (er) {
-      prijavaMsg(/invalid login|invalid_grant|credentials/i.test((er && er.message) || '') ? 'Napačen e-naslov ali geslo.' : napakaBesedilo(er));
+      prijavaMsg(/invalid login|invalid_grant|credentials/i.test((er && er.message) || '') ? 'E-naslov in geslo se ne ujemata.' : /rate|too many/i.test((er && er.message) || '') ? 'Preveč poskusov zapored. Poskusite čez nekaj minut.' : napakaPrijave(er), /invalid login|invalid_grant|credentials/i.test((er && er.message) || '') ? 'geslo' : '');
     } finally { btn.disabled = false; btn.textContent = 'Prijavi se'; }
   }
   /* zadnji naloženi dnevi na telefonu: seznam je viden takoj in brez povezave */
@@ -434,8 +441,13 @@
     });
     zavrnjeneVezi(box);
     var g = function (s) { return box.querySelector('.dsa-stop.izbr ' + s); };
-    if (g('[data-potrdi]')) g('[data-potrdi]').addEventListener('click', function () { if (Date.now() - _potrjenoOb > 700) potrdi(DS.izbrana, true); });   // dvojni dotik ne potrdi še naslednje postaje, ki se odpre pod prstom
-    if (g('[data-ni]')) g('[data-ni]').addEventListener('click', function () { if (Date.now() - _potrjenoOb > 700) { _potrjenoOb = Date.now(); potrdi(DS.izbrana, false); } });
+    var gp = g('[data-potrdi]');
+    if (gp) {
+      gp.addEventListener('click', function () { potrdi(DS.izbrana, true); });
+      var miruj = _mirujDo - Date.now();   // naslednja postaja se odpre pod prstom: ponovljen dotik je ne sme potrditi
+      if (miruj > 0) { gp.disabled = true; setTimeout(function () { gp.disabled = false; }, miruj); }
+    }
+    if (g('[data-ni]')) g('[data-ni]').addEventListener('click', function () { if (Date.now() - _potrjenoOb > 700) { _potrjenoOb = Date.now(); _mirujDo = _potrjenoOb + 700; potrdi(DS.izbrana, false); } });
     if (g('[data-opomba]')) g('[data-opomba]').addEventListener('click', function () { opomba(DS.izbrana); });
     if (g('[data-lokacija]')) g('[data-lokacija]').addEventListener('click', function () { postaviLokacijo(DS.izbrana); });
     osveziRazdalje(); kartaOznake();
@@ -454,7 +466,7 @@
   }
 
   /* ── potrditev: najprej v vrsto na telefonu, nato v portal ── */
-  var VRSTA = 'sc-dostava-cakajo', _izidi = {}, _tece = null, _naslednji = null, _potrjenoOb = 0;
+  var VRSTA = 'sc-dostava-cakajo', _izidi = {}, _tece = null, _naslednji = null, _potrjenoOb = 0, _mirujDo = 0;
   function vrsta() {
     var c = LS.beri(VRSTA, []); if (!Array.isArray(c)) return [];
     c.forEach(function (x) { if (!x.id) x.id = x.cas + x.org; });   // vnosi iz različice 1.0
@@ -519,23 +531,24 @@
     var x = vVrsto({ uid: JAZ.uid, dan: dan, org: org, ime: ime, opravljeno: leOpomba ? null : opravljeno, opomba: leOpomba ? opombaBesedilo : null, cas: kdaj || new Date().toISOString() });
     uporabiCakajoce();
     var nova = !!p && opravljeno && !leOpomba && !prej.opravljeno_at;
-    if (nova) { _potrjenoOb = Date.now(); var n = naslednja(); DS.izbrana = n ? n.org : null; DS._rocno = false; }
+    if (nova) { _potrjenoOb = Date.now(); _mirujDo = _potrjenoOb + 2500; var n = naslednja(); DS.izbrana = n ? n.org : null; DS._rocno = false; }
     risi(); kartaPostaje(false);
     if (nova) { var nn = DS.izbrana && postaja(DS.izbrana); if (nn && nn.lat != null) kartaNa(nn); pokaziPostajo(DS.izbrana); }
+    if (nova) toast(ime + ' · dostavljeno', { besedilo: 'Razveljavi', ob: function () { _mirujDo = 0; if (DS.dan === dan) DS.izbrana = org; potrdi(org, false, undefined, dan); } });
+    else if (!leOpomba && !opravljeno && prej.opravljeno_at) toast(ime + ' · ni dostavljeno', { besedilo: 'Razveljavi', ob: function () { potrdi(org, true, undefined, dan, prej.opravljeno_at, ime); } });   // vrne tudi prvotni čas
     await posljiCakajoce();
     var izid = _izidi[x.id]; delete _izidi[x.id];
     if (izid === 'ok') {
       kartaPostaje(false);
-      if (leOpomba) toast('Opomba shranjena');
-      else if (nova) toast(ime + ' · dostavljeno', { besedilo: 'Razveljavi', ob: function () { if (DS.dan === dan) DS.izbrana = org; potrdi(org, false, undefined, dan); } });
-      else if (!opravljeno && prej.opravljeno_at) toast(ime + ' · ni dostavljeno', { besedilo: 'Razveljavi', ob: function () { potrdi(org, true, undefined, dan, prej.opravljeno_at, ime); } });   // vrne tudi prvotni čas
+      if (leOpomba) toast('Opomba je shranjena');
       return;
     }
     if (izid === 'ne') {
+      toastSkrij();
       var q = DS.dan === dan && postaja(org); if (q) Object.assign(q, prej);
       risi(); kartaPostaje(false); nalozi(true); return;   // razlog je nad seznamom
     }
-    if (neposlane().filter(function (y) { return y.id === x.id; }).length) toast(leOpomba ? 'Opomba shranjena na telefonu' : ime + (opravljeno ? ' · dostavljeno, pošlje se ob povezavi' : ' · preklicano, pošlje se ob povezavi'));
+    if (leOpomba && neposlane().filter(function (y) { return y.id === x.id; }).length) toast('Opomba je shranjena na telefonu');   // potrditev: »čaka na povezavo« piše pri postaji
   }
   // zavrnjene potrditve (stranke ni več na poti, dan je predaleč nazaj …)
   function zavrnjeneHtml() {
@@ -547,7 +560,14 @@
   }
   function zavrnjeneVezi(box) {
     box.querySelectorAll('[data-znova]').forEach(function (b) { b.addEventListener('click', function () { vrstaPopravi(b.dataset.znova, { zavrnjeno: '' }); uporabiCakajoce(); risi(); posljiCakajoce().then(function () { risi(); nalozi(true); }); }); });
-    box.querySelectorAll('[data-zavrzi]').forEach(function (b) { b.addEventListener('click', function () { vrstaOdstrani(b.dataset.zavrzi); risi(); }); });
+    box.querySelectorAll('[data-zavrzi]').forEach(function (b) { b.addEventListener('click', function () {
+      var x = vrsta().filter(function (y) { return y.id === b.dataset.zavrzi; })[0]; if (!x) return;
+      vrstaOdstrani(x.id); risi();
+      toast((x.ime || 'Postaja') + ' · zavrženo', { besedilo: 'Razveljavi', ob: function () {
+        if (!vrsta().some(function (y) { return y.uid === x.uid && y.dan === x.dan && y.org === x.org; })) LS.pisi(VRSTA, vrsta().concat(x));
+        risi();
+      } });
+    }); });
   }
   async function opomba(org) {
     var p = postaja(org), dan = DS.dan; if (!p) return;
@@ -603,7 +623,7 @@
     if (r.error) { toast(napakaBesedilo(r.error)); return; }
     if (r.data && r.data.shranjeno === false) { toast('Naslov stranke se je vmes spremenil.'); nalozi(true); return; }
     p = postaja(org) || p; p.lat = kje.lat; p.lon = kje.lon; p.rocno = true; dnevShrani();   // seznam se je med tem lahko naložil znova
-    risi(); kartaPostaje(false); potNacrtuj(true); toast('Lokacija shranjena');
+    risi(); kartaPostaje(false); potNacrtuj(true); toast('Lokacija je shranjena');
   }
 
   /* ══════════ LOKACIJE STRANK IZ NASLOVA ══════════ (Nominatim: največ 1 zahteva na sekundo, rezultat v bazo) */
@@ -692,7 +712,7 @@
     if (!K.map) return;
     var t = temaJe(); if (t === K.slog) return;
     K.slog = t; K.nalozen = false;
-    try { K.map.setStyle(SLOG[t]); } catch (e) {}
+    try { K.map.setStyle(SLOG[t], { diff: false }); } catch (e) {}   // le cel nov slog sproži style.load in s tem znova nariše pot
   }
   // pot (in natančnost položaja) — po vsaki menjavi teme znova, ker nov slog zbriše vire
   function kartaSloji() {
