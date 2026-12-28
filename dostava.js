@@ -12,7 +12,7 @@
    Potrditev gre najprej v vrsto na telefonu in šele nato v portal: zaprta aplikacija ali izgubljen signal je ne izgubi. */
 (function () {
   'use strict';
-  var DS_VER = '1.1';   // ob objavi enako v verzija.json
+  var DS_VER = '1.2';   // ob objavi enako v verzija.json
   var cfg = window.SC_CONFIG || {};
   var $ = function (id) { return document.getElementById(id); };
   var LS = {
@@ -864,7 +864,7 @@
     } catch (e) {}
   }
   setInterval(preveriRazlicico, 30 * 60000);
-  if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
+  if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(function () {}); }
 
   // vstop takoj s sejo in zadnjim dnem s telefona (tudi brez signala); žeton se osveži ob prvem klicu
   var _seja = sb && shranjenaSeja();
