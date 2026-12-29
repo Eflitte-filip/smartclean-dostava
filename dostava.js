@@ -12,7 +12,7 @@
    Potrditev gre najprej v vrsto na telefonu in šele nato v portal: zaprta aplikacija ali izgubljen signal je ne izgubi. */
 (function () {
   'use strict';
-  var DS_VER = '1.3';   // ob objavi enako v verzija.json
+  var DS_VER = '1.4';   // ob objavi enako v verzija.json
   var cfg = window.SC_CONFIG || {};
   var $ = function (id) { return document.getElementById(id); };
   var LS = {
@@ -120,7 +120,7 @@
   /* ══════════ POMOŽNE ══════════ */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function stevilo(n) { return Number(n || 0).toLocaleString('sl-SI'); }
-  function sklon(n, e, d, m, v) { var x = n % 100; return stevilo(n) + ' ' + (x === 1 ? e : x === 2 ? d : (x === 3 || x === 4) ? m : v); }
+  function sklon(n, e, d, m, v) { var x = n % 100; return stevilo(n) + '\u00a0' + (x === 1 ? e : x === 2 ? d : (x === 3 || x === 4) ? m : v); }
   function sklonKosov(n) { return sklon(n, 'kos', 'kosa', 'kosi', 'kosov'); }
   function sklonListov(n) { return sklon(n, 'list', 'lista', 'listi', 'listov'); }
   function zacetnice(ime) { var d = String(ime || '').trim().split(/\s+/).filter(Boolean); return ((d[0] || '?').charAt(0) + (d.length > 1 ? d[d.length - 1].charAt(0) : '')).toUpperCase(); }
@@ -129,7 +129,7 @@
   function dodajDni(iso, n) { var d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return isoLokalno(d); }
   function ura(ts) { return ts ? new Date(ts).toLocaleTimeString('sl-SI', { hour: '2-digit', minute: '2-digit' }) : ''; }
   function danNaziv(iso) {
-    var s = new Date(iso + 'T12:00:00').toLocaleDateString('sl-SI', { weekday: 'long', day: 'numeric', month: 'long' });
+    var s = new Date(iso + 'T12:00:00').toLocaleDateString('sl-SI', { weekday: 'long', day: 'numeric', month: 'long' }).replace(/(\d\.)\s/, '$1\u00a0');
     var t = danes(), pred = iso === t ? 'Danes' : iso === dodajDni(t, 1) ? 'Jutri' : iso === dodajDni(t, -1) ? 'Včeraj' : '';
     return pred ? pred + ', ' + s.replace(/^[^,]+,\s*/, '') : s.charAt(0).toUpperCase() + s.slice(1);
   }
@@ -140,8 +140,8 @@
   }
   function datumKratko(iso) { var d = String(iso).split('-'); return +d[2] + '. ' + +d[1] + '.'; }
   function brezPike(t) { t = String(t == null ? '' : t); return /[^.]\.$/.test(t) && !/[.!?]\s+[A-ZČŠŽ]/.test(t) ? t.slice(0, -1) : t; }   // en stavek brez pike, dva s piko (kot portal)
-  function km(m) { return m < 950 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : (m < 9950 ? (m / 1000).toFixed(1).replace('.', ',') : Math.round(m / 1000)) + ' km'; }
-  function trajanje(s) { var m = Math.round(s / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; }
+  function km(m) { return m < 950 ? Math.max(10, Math.round(m / 10) * 10) + '\u00a0m' : (m < 9950 ? (m / 1000).toFixed(1).replace('.', ',') : Math.round(m / 1000)) + '\u00a0km'; }
+  function trajanje(s) { var m = Math.round(s / 60); return m < 60 ? m + '\u00a0min' : Math.floor(m / 60) + '\u00a0h ' + String(m % 60).padStart(2, '0') + '\u00a0min'; }
   function jeOmrezna(e) { return !!(e && e.code === 'TIMEOUT') || /fetch|network|load failed|timeout|ni povezave|aborterror/i.test(String((e && (e.message || e.name)) || e || '')); }
   function zRokom(q, ms) {
     var ctl = new AbortController(), t = null;
@@ -616,7 +616,7 @@
     var p = postaja(org); if (!p) return;
     if (!GPS.pos) { toast(GPS.napaka === 'zavrnjeno' ? 'Lokacija na telefonu ni dovoljena.' : 'Čakam na lokacijo telefona …'); gpsZacni(); return; }
     if (GPS.pos.acc > 150 || Date.now() - GPS.pos.t > 60000) { toast('Lokacija telefona ni dovolj natančna. Poskusi čez trenutek.'); return; }
-    var ok = await modal({ naslov: p.ime, sporocilo: 'Stranko postavim na tvojo trenutno lokacijo (± ' + Math.round(GPS.pos.acc) + ' m)?', potrdi: 'Postavi' });
+    var ok = await modal({ naslov: p.ime, sporocilo: 'Stranko postavim na tvojo trenutno lokacijo (±\u00a0' + Math.round(GPS.pos.acc) + '\u00a0m)?', potrdi: 'Postavi' });
     if (!ok) return;
     var kje = { lat: GPS.pos.lat, lon: GPS.pos.lon };
     var r = await klic('dostava_lokacija', { p_org: org, p_lat: kje.lat, p_lon: kje.lon, p_naslov: p.naslov, p_rocno: true });
