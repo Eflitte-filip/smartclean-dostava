@@ -115,20 +115,31 @@ html.dsa,html.dsa body{background:var(--bg);}
 @media(hover:hover){ .dsa-gumb:not(.dsa-glavni):hover{border-color:var(--mid);} }
 .dsa-akc2{display:flex;flex-wrap:wrap;gap:6px 20px;}
 .dsa .dsa-akc2 .link-btn{min-height:44px;padding:6px 0;font-size:var(--fs-14);color:var(--mid);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px;}
-.dsa-modal-vnos{display:block;min-height:88px;resize:none;line-height:1.4;}
+.dsa .dsa-modal-vnos{display:block;height:88px!important;min-height:88px!important;resize:none;line-height:1.4;}   /* portal.css daje vsem poljem v oknu višino ene vrstice */
 
 /* ozek telefon: podrobnosti čez celo širino kartice */
 @media(max-width:400px){
   .dsa-stop-det{padding-left:14px;}
   .dsa-dan-ime{font-size:var(--fs-20);}
 }
-/* računalnik in tablica počez: seznam levo, zemljevid desno čez višino zaslona */
-@media(min-width:900px){
+/* računalnik, tablica in telefon počez: seznam levo, zemljevid desno čez višino zaslona */
+@media(min-width:900px),(min-width:640px) and (max-height:500px){
   .dsa-main{padding-top:22px;}
   .dsa-vsebina{display:grid;grid-template-columns:minmax(340px,420px) minmax(0,1fr);gap:24px;align-items:start;}
   .dsa-karta{grid-column:2;grid-row:1;top:calc(64px + var(--pov-h,0px) + 22px);height:calc(100dvh - 64px - var(--pov-h,0px) - 44px);box-shadow:none;}
   .dsa-postaje{grid-column:1;grid-row:1;}
   .dsa-stop,.dsa-karta-ni ~ .dsa-postaje .dsa-stop{scroll-margin-top:calc(84px + var(--pov-h,0px));}
+}
+/* telefon počez (držalo v avtu): stolpca enako široka, manj praznega prostora */
+@media(min-width:640px) and (max-width:899px) and (max-height:500px){
+  .dsa-main{padding-top:10px;} .dsa-glava{margin-bottom:10px;}
+  .dsa-vsebina{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;} .dsa-stop-det{padding-left:14px;}
+  .dsa-karta{top:calc(64px + var(--pov-h,0px) + 12px);height:calc(100dvh - 64px - var(--pov-h,0px) - 24px);}
+}
+/* nizko in ozko okno (deljen zaslon): pritrjen zemljevid bi prekril postaje */
+@media(max-width:639px) and (max-height:500px){
+  .dsa-karta{position:relative;top:0;}
+  .dsa .dsa-stop{scroll-margin-top:calc(80px + var(--pov-h,0px) + env(safe-area-inset-top));scroll-margin-bottom:12px;}
 }
 
 /* zavrnjena potrditev: nad postajami, dokler je voznik ne zavrže ali pošlje znova */

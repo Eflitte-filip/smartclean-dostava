@@ -12,7 +12,7 @@
    Potrditev gre najprej v vrsto na telefonu in šele nato v portal: zaprta aplikacija ali izgubljen signal je ne izgubi. */
 (function () {
   'use strict';
-  var DS_VER = '1.4';   // ob objavi enako v verzija.json
+  var DS_VER = '1.5';   // ob objavi enako v verzija.json
   var cfg = window.SC_CONFIG || {};
   var $ = function (id) { return document.getElementById(id); };
   var LS = {
@@ -305,7 +305,14 @@
   /* ══════════ MENI ══════════ */
   function zapriMeni() { var m = document.querySelector('.dk-meni'); if (m) m.remove(); var j = $('jaz'); if (j) j.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', meniZunaj, true); document.removeEventListener('keydown', meniTipka, true); }
   function meniTipka(e) { if (e.key === 'Escape') { e.stopPropagation(); zapriMeni(); } }
-  function meniZunaj(e) { var m = document.querySelector('.dk-meni'); if (m && !m.contains(e.target) && !$('jaz').contains(e.target)) zapriMeni(); }
+  // dotik ob odprtem meniju ga le zapre: gumba pod prstom ne sproži
+  function meniZunaj(e) {
+    var m = document.querySelector('.dk-meni'); if (!m || m.contains(e.target) || $('jaz').contains(e.target)) return;
+    zapriMeni();
+    var konec = function () { document.removeEventListener('click', pozri, true); document.removeEventListener('pointerdown', konec, true); };
+    var pozri = function (k) { konec(); if (k.detail) { k.preventDefault(); k.stopPropagation(); } };
+    document.addEventListener('click', pozri, true); document.addEventListener('pointerdown', konec, true);
+  }
   function meni() {
     if (document.querySelector('.dk-meni')) { zapriMeni(); return; }
     var n = navIzbira();
@@ -459,10 +466,11 @@
     if (p && p.lat != null) kartaNa(p);
     if (org && rocno) pokaziPostajo(org);   // tudi ob dotiku v seznamu: prejšnja kartica se zapre in nova se premakne
   }
-  // kartica v celoti na zaslonu, tudi gumba (odmik v dostava.css: pod glavo in nad obvestilom)
+  // kartica v celoti na zaslonu, tudi gumba (odmik v dostava.css: pod glavo in nad obvestilom); višja od prostora se poravna zgoraj, da ime ni za zemljevidom
   function pokaziPostajo(org) {
-    var el = org && document.querySelector('.dsa-stop[data-org="' + String(org).replace(/"/g, '') + '"]');
-    if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    var el = org && document.querySelector('.dsa-stop[data-org="' + String(org).replace(/"/g, '') + '"]'); if (!el) return;
+    var s = getComputedStyle(el), prostor = window.innerHeight - parseFloat(s.scrollMarginTop) - parseFloat(s.scrollMarginBottom);
+    el.scrollIntoView({ block: el.offsetHeight > prostor ? 'start' : 'nearest', behavior: 'smooth' });
   }
 
   /* ── potrditev: najprej v vrsto na telefonu, nato v portal ── */
