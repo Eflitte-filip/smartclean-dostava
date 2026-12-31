@@ -12,7 +12,7 @@
    Potrditev gre najprej v vrsto na telefonu in šele nato v portal: zaprta aplikacija ali izgubljen signal je ne izgubi. */
 (function () {
   'use strict';
-  var DS_VER = '1.5';   // ob objavi enako v verzija.json
+  var DS_VER = '1.6';   // ob objavi enako v verzija.json
   var cfg = window.SC_CONFIG || {};
   var $ = function (id) { return document.getElementById(id); };
   var LS = {
@@ -26,8 +26,35 @@
   var _izvFetch = window.fetch.bind(window);
   function povFetch(vir, opt) {
     var visi = setTimeout(povMeri, 6000);
-    return _izvFetch(vir, opt).then(function (r) { clearTimeout(visi); if (POV.stanje === 'ni' || POV.stanje === 'povezujem') povNazaj(); return r; },
+    return _izvFetch(vir, opt).then(function (r) { clearTimeout(visi); if (POV.stanje === 'ni' || POV.stanje === 'povezujem') povNazaj(); return povOdgovor(vir, opt, r); },
       function (e) { clearTimeout(visi); if (!(e && e.name === 'AbortError')) povNapaka(); throw e; });
+  }
+  // Ura naprave se lahko razlikuje od strežnikove. Rok žetona zato velja po uri naprave (knjižnica ga izračuna sama, kadar v odgovoru
+  // ne piše), zahteva, ki jo strežnik zavrne zaradi poteklega žetona, pa gre enkrat znova z novim: izvedena ni bila, zato tudi pisanje.
+  var _povNov = null;
+  function povNovZeton(star) {
+    if (!_povNov) {
+      var spusti = function () { _povNov = null; };
+      _povNov = sb.auth.getSession().then(function (s) {
+        var z = s && s.data && s.data.session && s.data.session.access_token; if (z && z !== star) return z;
+        return sb.auth.refreshSession().then(function (n) { return n && n.data && n.data.session && n.data.session.access_token; });
+      });
+      _povNov.then(spusti, spusti);
+    }
+    return _povNov;
+  }
+  function povOdgovor(vir, opt, r) {
+    var u = String((vir && vir.url) || vir || ''); if (!cfg.url || u.indexOf(cfg.url) !== 0) return r;
+    if (/\/auth\/v1\/(token|verify)\b/.test(u)) {
+      return !r.ok ? r : r.clone().json().then(function (j) {
+        if (!j || !j.expires_in || !j.expires_at) return r;
+        delete j.expires_at; return new Response(JSON.stringify(j), { status: r.status, headers: { 'Content-Type': 'application/json' } });
+      }).catch(function () { return r; });
+    }
+    if (r.status !== 401 || u.indexOf('/auth/v1/') >= 0 || !opt || !opt.headers) return r;
+    var gl = new Headers(opt.headers), star = (gl.get('Authorization') || '').replace('Bearer ', ''); if (!star || star === cfg.key) return r;
+    return povNovZeton(star).then(function (z) { return z && z !== star ? (gl.set('Authorization', 'Bearer ' + z), true) : false; }, function () { return false; })
+      .then(function (znova) { return znova ? _izvFetch(vir, Object.assign({}, opt, { headers: gl })) : r; });
   }
   function povNapaka() { if (navigator.onLine === false) povIzpad(); else povMeri(); }
   async function povMeri() {
@@ -202,6 +229,18 @@
       setTimeout(function () { var m = back.querySelector('.sc-modal'); if (inp) inp.focus(); else if (matchMedia('(hover:hover)').matches) back.querySelector('[data-yes]').focus(); else { m.tabIndex = -1; m.focus({ preventScroll: true }); } }, 60);
     });
   }
+  // Dvojni dotik: drugi na istem mestu (v 400 ms) ne velja, če je tam medtem druga plast, ker se je okno odprlo ali zaprlo.
+  (function () {
+    var PLAST = '.sc-modal-back', zavrnjen = false, zadnji = null;
+    function straza(e) {
+      if (!e.isTrusted || !e.detail) return;   // tipkovnica in skripte
+      var p = e.target && e.target.closest ? e.target.closest(PLAST) : null, zdaj = performance.now(), cas = e.timeStamp > zdaj - 5000 && e.timeStamp <= zdaj ? e.timeStamp : zdaj;   // čas dotika, ne obdelave
+      var prej = !!zadnji && zadnji.p !== p && cas - zadnji.t < 400 && Math.abs(e.clientX - zadnji.x) < 24 && Math.abs(e.clientY - zadnji.y) < 24;
+      if (e.type === 'mousedown') zavrnjen = prej; else { prej = prej || zavrnjen; zavrnjen = false; if (!prej) zadnji = { p: p, t: cas, x: e.clientX, y: e.clientY }; }
+      if (prej) { e.preventDefault(); e.stopPropagation(); }
+    }
+    document.addEventListener('mousedown', straza, true); document.addEventListener('click', straza, true);
+  })();
   function modalOdprt() { return !!document.querySelector('.sc-modal-back'); }
 
   // ── tema (karta sledi) ──
@@ -631,7 +670,7 @@
     if (r.error) { toast(napakaBesedilo(r.error)); return; }
     if (r.data && r.data.shranjeno === false) { toast('Naslov stranke se je vmes spremenil.'); nalozi(true); return; }
     p = postaja(org) || p; p.lat = kje.lat; p.lon = kje.lon; p.rocno = true; dnevShrani();   // seznam se je med tem lahko naložil znova
-    risi(); kartaPostaje(false); potNacrtuj(true); toast('Lokacija je shranjena');
+    risi(); kartaPostaje(false); potNacrtuj(true); if (!GPS.sledi) kartaNa(p); toast('Lokacija je shranjena');
   }
 
   /* ══════════ LOKACIJE STRANK IZ NASLOVA ══════════ (Nominatim: največ 1 zahteva na sekundo, rezultat v bazo) */
