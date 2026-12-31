@@ -12,7 +12,7 @@
    Potrditev gre najprej v vrsto na telefonu in šele nato v portal: zaprta aplikacija ali izgubljen signal je ne izgubi. */
 (function () {
   'use strict';
-  var DS_VER = '1.7';   // ob objavi enako v verzija.json
+  var DS_VER = '1.8';   // ob objavi enako v verzija.json
   var cfg = window.SC_CONFIG || {};
   var $ = function (id) { return document.getElementById(id); };
   var LS = {
@@ -220,10 +220,11 @@
       var done = false, t0 = Date.now();
       function zgodaj() { return Date.now() - t0 < 350; }
       function zapri(v) { if (done) return; done = true; back.classList.remove('show'); document.removeEventListener('keydown', tipka); setTimeout(function () { back.remove(); }, 180); resolve(v); }
-      function tipka(e) { if (e.key === 'Escape') zapri(vnos ? null : false); else if (e.key === 'Enter' && !vnos) { e.preventDefault(); zapri(true); } }
+      function spremenjeno() { return !!vnos && inp.value.trim() !== (opts.privzeto || '').trim(); }   // napisano izgine le s Prekliči
+      function tipka(e) { if (e.key === 'Escape') { if (!spremenjeno()) zapri(vnos ? null : false); } else if (e.key === 'Enter' && !vnos) { e.preventDefault(); zapri(true); } }
       back.querySelector('[data-no]').addEventListener('click', function () { if (!zgodaj()) zapri(vnos ? null : false); });
       back.querySelector('[data-yes]').addEventListener('click', function () { if (!zgodaj()) zapri(vnos ? inp.value : true); });
-      back.addEventListener('click', function (e) { if (e.target === back && !zgodaj() && !(vnos && inp.value.trim() !== (opts.privzeto || '').trim())) zapri(vnos ? null : false); });   // napisano ostane ob dotiku mimo
+      back.addEventListener('click', function (e) { if (e.target === back && !zgodaj() && !spremenjeno()) zapri(vnos ? null : false); });
       document.addEventListener('keydown', tipka);
       // na dotik dobi fokus okno, ne gumb: Safari okoli gumba izriše debel obroč
       setTimeout(function () { var m = back.querySelector('.sc-modal'); if (inp) inp.focus(); else if (matchMedia('(hover:hover)').matches) back.querySelector('[data-yes]').focus(); else { m.tabIndex = -1; m.focus({ preventScroll: true }); } }, 60);
@@ -243,6 +244,30 @@
     document.addEventListener('mousedown', straza, true); document.addEventListener('click', straza, true);
   })();
   function modalOdprt() { return !!document.querySelector('.sc-modal-back'); }
+  // ── Nazaj (gumb telefona, gib z roba) ── odprto okno ali meni ima svoj vnos v zgodovini: Nazaj zapre njega, aplikacija ostane odprta
+  (function () {
+    var sam = false, ura = null, varno = null, mir = 0;
+    function vnos() { return !!(history.state && history.state.sloj); }
+    function uredi() {
+      clearTimeout(ura); if (sam) return;
+      if (document.querySelector('.sc-modal-back, .dk-meni')) {
+        if (vnos()) return;
+        if (mir > Date.now()) { ura = setTimeout(uredi, mir - Date.now()); return; }   // Safari po gibu še drži sliko prejšnje strani
+        history.pushState({ sloj: 1 }, '');
+      } else if (vnos()) ura = setTimeout(umakni, 400);   // naslednje okno morda že prihaja
+    }
+    function umakni() { if (sam || !vnos()) return; sam = true; varno = setTimeout(function () { sam = false; uredi(); }, 1500); history.back(); }
+    window.addEventListener('popstate', function (e) {
+      var moj = sam; sam = false; clearTimeout(varno);
+      if (moj || vnos()) { uredi(); return; }
+      if (e.hasUAVisualTransition) mir = Date.now() + 700;
+      var o = document.querySelector('.sc-modal-back.show');
+      if (o) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); else zapriMeni();
+      if (o && e.hasUAVisualTransition && !o.classList.contains('show')) o.style.display = 'none';
+      uredi();
+    });
+    try { if (vnos()) history.replaceState(null, ''); new MutationObserver(uredi).observe(document.body, { childList: true }); } catch (e) {}
+  })();
 
   // ── tema (karta sledi) ──
   function temaJe() { return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'; }
